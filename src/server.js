@@ -15,11 +15,25 @@ const maskPhone = (p) => (p ? '******' + String(p).slice(-4) : '');
 export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient(cfg), now } = {}) {
   seedUsers(db);
   const svc = createService({ cfg, db, tms, now });
+  const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'" };
   const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
   const fail = (res, code, c, m) => json(res, code, { error: { code: c, message: m } });
   const readBody = (req) => new Promise((ok) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 1e6) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { ok({}); } }); });
   const cookie = (req, n) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === n)?.[1];
-  const session = (req) => { const t = cookie(req, 'rd_session'); return t ? db.prepare('SELECT * FROM sessions WHERE token=?').get(t) : null; };
+  const SESSION_MS = 24 * 3600 * 1000;
+  const session = (req) => {
+    const t = cookie(req, 'rd_session');
+    const s = t ? db.prepare('SELECT * FROM sessions WHERE token=?').get(t) : null;
+    if (s && Date.parse(s.created_at) + SESSION_MS < (now ? now() : new Date()).getTime()) { db.prepare('DELETE FROM sessions WHERE token=?').run(t); return null; }
+    return s || null;
+  };
+  // Login throttle: 8 failures per client per 15 minutes (slows password guessing on a public URL).
+  const fails = new Map();
+  const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const throttled = (ip) => { const f = fails.get(ip); return f && f.n >= 8 && Date.now() - f.t < 15 * 60000; };
+  const noteFail = (ip) => { const f = fails.get(ip); fails.set(ip, f && Date.now() - f.t < 15 * 60000 ? { n: f.n + 1, t: f.t } : { n: 1, t: Date.now() }); if (fails.size > 5000) fails.clear(); };
+  // Health check result is cached so an uptime monitor does not spend TMS rate-limit tokens.
+  let healthCache = { at: 0, tms: 'unknown' };
 
   const sse = (req, res, onSub) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -30,9 +44,9 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
   };
 
   const msgs = (id, since = 0) => db.prepare('SELECT id,direction,sender,text,intent,lang,created_at FROM messages WHERE conversation_id=? AND id>? ORDER BY id').all(id, since);
-  const chipsFor = (id) => null;
 
   const handler = async (req, res) => {
+    for (const [k, v] of Object.entries(SEC)) res.setHeader(k, v);
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     try {
@@ -52,17 +66,23 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
   async function api(req, res, url, p) {
     const m = req.method;
     if (m === 'GET' && p === '/api/health') {
-      let tmsOk = 'unknown';
-      try { await tms.pincode('560038'); tmsOk = 'reachable'; } catch { tmsOk = 'unreachable'; }
-      return json(res, 200, { ok: true, tms: tmsOk, writes_enabled: cfg.writesEnabled });
+      if (Date.now() - healthCache.at > 60000) {
+        let tmsOk;
+        try { await tms.pincode('560038'); tmsOk = 'reachable'; } catch { tmsOk = 'unreachable'; }
+        healthCache = { at: Date.now(), tms: tmsOk };
+      }
+      return json(res, 200, { ok: true, tms: healthCache.tms, writes_enabled: cfg.writesEnabled });
     }
     if (m === 'POST' && p === '/api/auth/login') {
+      const ip = clientIp(req);
+      if (throttled(ip)) return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'too many failed logins, try again in 15 minutes');
       const b = await readBody(req);
       const u = db.prepare('SELECT * FROM users WHERE email=?').get(String(b.email || ''));
-      if (!u || u.password_hash !== hashPassword(String(b.password || ''))) return fail(res, 401, 'UNAUTHORIZED', 'bad credentials');
+      if (!u || u.password_hash !== hashPassword(String(b.password || ''))) { noteFail(ip); return fail(res, 401, 'UNAUTHORIZED', 'bad credentials'); }
+      fails.delete(ip);
       const token = crypto.randomBytes(24).toString('hex');
       db.prepare('INSERT INTO sessions(token,email,role,created_at) VALUES (?,?,?,?)').run(token, u.email, u.role, nowIso());
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': `rd_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400` });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': `rd_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
       return res.end(JSON.stringify({ email: u.email, role: u.role }));
     }
     if (m === 'POST' && p === '/api/webhooks/ndr') {
@@ -167,7 +187,9 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
 if (process.argv[1] && process.argv[1].endsWith('server.js')) {
   const cfg = loadConfig();
   if (!cfg.tmsKey && !/localhost/.test(cfg.tmsBase)) console.warn('TMS_API_KEY is empty; TMS calls will fail');
+  if (!cfg.webhookSecret) console.warn('TMS_WEBHOOK_SECRET is empty; the webhook endpoint accepts anyone. Set it in production.');
   const app = createServer(cfg);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { console.log(sig, 'received, shutting down'); app.stop(); try { app.db.close(); } catch {} setTimeout(() => process.exit(0), 300).unref(); });
   app.server.listen(cfg.port, () => console.log(`RescueDesk on http://localhost:${cfg.port}  (TMS: ${cfg.tmsBase})`));
   app.startLoops();
 }

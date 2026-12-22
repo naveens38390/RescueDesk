@@ -11,6 +11,13 @@ RescueDesk contacts customers right after a failed cash-on-delivery attempt, in 
 2. A deterministic state machine understands customers with plain rules first, plus an optional, off-by-default LLM that only routes messages the rules cannot read; every TMS write is idempotent, rate-limited (30/min) and retried through an outbox.
 3. A web chat for the customer and an ops console with takeover, metrics and cost per rescue.
 
+## Live demo
+- Ops console: https://rescuedesk-sa5z.onrender.com/console.html (test logins below)
+- Customer chat: https://rescuedesk-sa5z.onrender.com/chat.html (or click **New NDR** in the console)
+- Health: https://rescuedesk-sa5z.onrender.com/api/health
+
+Hosted on Render's free tier with a Docker image. It talks to the real sandbox TMS. See the hosting notes in Known limitations.
+
 ## Quick start
 Requires **Node 22.5+** (tested on Node 24). No npm dependencies to install.
 
@@ -65,7 +72,7 @@ Updated at the end of each build step. See the table at the bottom for the lates
 | Eval on the 300 gold conversations | See "Latest results" |
 
 ## Latest results
-- `npm test`: 76 tests, 76 pass (parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider).
+- `npm test`: 81 tests, 81 pass (parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening).
 - `npm run eval`: 300/300 gold conversations pass against the mock TMS (en 94/94, hinglish 88/88, hi 69/69, ta 49/49).
 - **Caution:** I read the gold phrasings while writing the rules, so 100% is optimistic for real customers. The tests also use phrasings that are not in the gold set, but that is a small sample. Treat the gold score as a regression suite, not a forecast.
 - Verified once against the **real sandbox**: a chat re-attempt for "kal shaam" produced `REATTEMPT_SCHEDULED` for the next day, evening, on the TMS shipment.
@@ -88,15 +95,24 @@ Set `LLM_ENABLED=true`, `LLM_API_KEY`, `LLM_MODEL` (and `LLM_BASE_URL` if not th
 The planning documents in `docs/` were written before the build and assumed TypeScript, Fastify and Postgres. The code uses plain Node and SQLite instead (see the trade-offs in `ARCHITECTURE.md`). Where they differ, the code and `ARCHITECTURE.md` are right.
 
 ## Docker
-`docker build -t rescuedesk .` then run with `-e TMS_API_KEY=... -v rd-data:/data -p 3000:3000`. Not deployed yet.
+`docker build -t rescuedesk .` then run with `-e TMS_API_KEY=... -v rd-data:/data -p 3000:3000`. Deployed on Render (free Docker web service); see Live demo.
 
 ## Configuration
 See `.env.example`. Settings that matter: `TMS_BASE_URL`, `TMS_API_KEY`, `REMINDER_DELAY_MIN`, `HANDOFF_DELAY_MIN`, `OPS_CONTACT`, `WRITES_ENABLED` (kill switch).
 
 ## AI usage log
-| Date | Tool | Used for | What I checked or changed |
+I used **Claude Code (Anthropic, Claude Sonnet 5.5)** as my coding assistant for this project. I set the goal, scope and priorities; the AI wrote most of the code and documents, and I decided what to build, what to defer, and how to deploy it. The checks listed below are what was actually run.
+
+| Date | Tool | Used for | How it was checked |
 |---|---|---|---|
-| 2026-12-21 | Claude Code | Drafted the planning docs in `docs/` and the first version of this code | Replace this row with what you reviewed, ran and changed before you submit |
+| 2026-12-21 | Claude Code | Read the problem pack and produced the 40 planning documents in `docs/` | The docs assumed TypeScript, Fastify and Postgres, which the final code does not use. The README says the code and ARCHITECTURE.md are right where they differ |
+| 2026-12-21 | Claude Code | Built the app: rules-based language understanding (English, Hindi, Hinglish, Tamil), conversation state machine, TMS client with idempotent write-back, rate limiter and retry, suppression list, web chat, ops console | `npm test` (automated tests) and `npm run eval` (300 gold conversations, 300/300). The rules were written after reading the gold set, so that score is optimistic; 27 extra unseen phrasings are tested separately. Also run end to end once against the real sandbox TMS and in a browser |
+| 2026-12-21 | Claude Code | Wrote `Learn.md` (why each part exists, every bug found and fixed) and `LANGUAGE-REVIEW.md` (checklist for a native speaker) | Hindi and Tamil wording is a draft and has **not** yet been reviewed by a native speaker |
+| 2026-12-22 | Claude Code | Added the optional LLM fallback (`src/llm.js`), off by default | Tested only with a fake provider, including a test that the request body contains no name, phone, address or pincode. **Never run against the live API** |
+| 2026-12-22 | Claude Code | Hardening: security headers, login throttling, session expiry, Secure cookie, cached health check, graceful shutdown | New automated tests in `test/hardening.test.js` |
+| 2026-12-22 | Claude Code | Walked me through Render deployment | I created the GitHub repo, pushed the commits and deployed it myself |
+
+What I did myself: chose the contest problem scope, created the repository and pushed every commit, set up and ran the Render deployment, and decided to defer git and hosting until the code was done. The AI did not hold or see my GitHub or Render credentials. The sandbox TMS key is only set as an environment variable on the host, never in the repository.
 
 ## Known limitations
 - Polling the full 2,000-NDR feed takes about 80 seconds against the real sandbox (40 pages at 30 requests/min, with 10 tokens kept free for writes).
@@ -106,3 +122,5 @@ See `.env.example`. Settings that matter: `TMS_BASE_URL`, `TMS_API_KEY`, `REMIND
 - Web chat only; no live WhatsApp.
 - Language detection is word-list based. Unusual phrasing falls back to a clarifying question and then to the desk.
 - The real TMS response shapes were taken from its docs page; fields not documented are read defensively.
+- **Hosting is on a free tier.** The service sleeps after about 15 minutes without traffic (an uptime monitor pings `/api/health` every 5 minutes to keep it awake), the first request after a sleep can take about a minute, and there is no persistent disk. A restart or redeploy empties the local SQLite database (conversations, opt-out list, metrics); the app then re-reads the NDR feed from the TMS. A paid instance with a disk mounted at `/data` (`DB_PATH=/data/rescue.db`) removes this limit.
+- After a restart the first poll takes about 80 seconds, so the console fills in gradually.

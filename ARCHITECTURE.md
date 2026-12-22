@@ -82,3 +82,10 @@ flowchart LR
 
 ## 7. What I would do next
 Real WhatsApp adapter, Postgres, measuring the LLM fallback against the live API on a labelled set of messy messages, native-speaker review of Tamil and Hindi wording, quiet-hours policy.
+
+## Server hardening (added 2026-12-22)
+- Security headers on every response: `nosniff`, `X-Frame-Options: DENY`, no referrer, and a Content-Security-Policy that only allows the app's own origin (inline scripts are still allowed because the pages use them; a known weakness).
+- Login throttle: 8 failed attempts per client IP in 15 minutes returns 429. The count is in memory, so it resets on restart.
+- Sessions expire after 24 hours on the server, not only in the cookie. The cookie is `Secure` when the proxy says the request was https.
+- `/api/health` caches its TMS check for 60 seconds so an uptime monitor does not use TMS rate-limit tokens.
+- SIGTERM/SIGINT stop the loops and close the database before exit, so a host redeploy does not cut a write in half.
