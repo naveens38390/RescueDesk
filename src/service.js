@@ -105,15 +105,38 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     if (EN_CITIES.has(conv.city)) return 'en';
     return 'hinglish';
   }
-  function firstContact(id) {
+  /**
+   * First message. Before contacting anyone we ask the TMS for the shipment, because it is the record that
+   * survives a restart of this app: if the customer already opted out, or the NDR was already resolved or the
+   * parcel is dead, we must not message them. If the TMS cannot be asked right now we wait (never contact "blind").
+   * A 404 means the TMS does not know the AWB (e.g. demo chats), so we carry on.
+   */
+  async function firstContact(id) {
     const conv = convRow(id);
     if (!conv || conv.state !== 'new') return;
+    if (isSuppressed(conv.customer_phone)) { patch(id, { state: 'opted_out', outcome: 'opt_out' }); return; }
+    const reserve = cfg.tmsWriteReserve ?? 10;
+    if (!tms.canCheckShipment(reserve)) return; // no spare TMS tokens this tick; try again on the next one
+    try {
+      const s = await tms.shipment(conv.awb, { reserve });
+      if (s.opted_out) { suppress(conv.customer_phone, 'tms_opted_out'); patch(id, { state: 'opted_out', outcome: 'opt_out' }); audit(db, 'system', 'tms_opted_out', 'conversation', id, {}); return; }
+      const st = String(s.status || '');
+      if (DEAD_SHIPMENT.test(st) || /^REATTEMPT_SCHEDULED/.test(st)) { patch(id, { state: 'stale_closed', outcome: 'already_resolved', resolved_at: iso() }); return; }
+    } catch (e) {
+      if (e.status !== 404) return; // TMS down or limited: wait, do not contact blind
+    }
     const lang = openingLanguage(conv);
     patch(id, { language: lang });
     conv.language = lang;
-    if (isSuppressed(conv.customer_phone)) { patch(id, { state: 'opted_out', outcome: 'opt_out' }); return; }
     const vars = { name: (conv.customer_name || '').split(' ')[0] || '', brand: conv.brand, item: conv.item };
-    if (say(conv, firstKey(conv.reason_code), vars, lang)) {
+    // FR-09: when the language is only a guess from the city (no stated preference), add the same message in a
+    // second language so the customer can answer in whichever they prefer; the language locks on their first reply.
+    const guessed = !['en', 'hi', 'ta'].includes(conv.preferred_language);
+    const alt = !guessed ? null : lang === 'ta' ? 'en' : lang === 'en' ? 'hinglish' : null;
+    const V = { ops: cfg.opsContact, ...vars };
+    const main = render(firstKey(conv.reason_code), lang, V);
+    const opener = alt ? { ...main, text: main.text + '\n\n' + render(firstKey(conv.reason_code), alt, V).text } : main;
+    if (send(conv, opener, 'bot')) {
       patch(id, { state: 'contacted', first_contact_at: iso(), cost_channel: cfg.costChannel });
     }
   }
@@ -136,7 +159,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
       if (conv.owner === 'human') { patch(id, { needs_attention: 1 }); return; }
       if (TERMINAL.has(conv.state) && conv.state !== 'handed_to_ops') return; // never message again
       if (conv.state === 'handed_to_ops') { patch(id, { needs_attention: 1 }); return; }
-      if (conv.state === 'new') firstContact(id);
+      if (conv.state === 'new') { await firstContact(id); const c2 = convRow(id); if (c2.state === 'opted_out') return; }
       if (isSuppressed(conv.customer_phone)) return;
       if (/^resolved_/.test(conv.state)) { patch(id, { needs_attention: 1 }); return; }
 
@@ -161,6 +184,13 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     if (action.type !== 'opt_out') {
       try {
         const s = await tms.shipment(conv.awb);
+        const nx = s.next_attempt;
+        if (action.type === 'reattempt' && /^REATTEMPT_SCHEDULED/.test(String(s.status || '')) && nx && (nx.date !== action.params.date || nx.slot !== action.params.slot)) {
+          // FR-33: the TMS already holds a different re-attempt for this parcel; do not overwrite it blindly
+          patch(conv.id, { state: 'handed_to_ops', outcome: 'conflicting_reattempt', needs_attention: 1, resolved_at: iso() });
+          audit(db, 'system', 'conflicting_reattempt', 'conversation', conv.id, { existing: nx, requested: action.params });
+          say(conv, 'too_late', {}, r.language); return;
+        }
         if (DEAD_SHIPMENT.test(String(s.status || ''))) {
           patch(conv.id, { state: 'handed_to_ops', outcome: 'too_late', needs_attention: 1, resolved_at: iso() });
           say(conv, 'too_late', {}, r.language); return;
@@ -210,6 +240,12 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
         db.prepare("UPDATE tms_actions SET status='retry', error=?, next_at=? WHERE id=?")
           .run(String(e.message), new Date(now().getTime() + 60000).toISOString(), row.id);
         if (!row.__queuedMsg) say(conv, 'queued');
+        // FR-34: after N failed tries, tell the desk (it shows under "needs attention"; cleared on success)
+        const tries = db.prepare('SELECT attempts FROM tms_actions WHERE id=?').get(row.id).attempts;
+        if (tries >= cfg.alertAfterFailures && !convRow(conv.id).needs_attention) {
+          patch(conv.id, { needs_attention: 1 });
+          audit(db, 'system', 'write_stuck', 'conversation', conv.id, { action: row.action, tries, error: String(e.message).slice(0, 120) });
+        }
         return false;
       }
       db.prepare("UPDATE tms_actions SET status='failed', error=?, done_at=? WHERE id=?").run(`${e.code}: ${e.message}`, iso(), row.id);
@@ -233,7 +269,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     const t = now().getTime();
     const ago = (col, min) => new Date(t - min * 60000).toISOString();
     // 1. first contact, oldest NDR first
-    for (const r of db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state='new' ORDER BY n.attempted_at ASC LIMIT 25`).all()) firstContact(r.id);
+    for (const r of db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state='new' ORDER BY n.attempted_at ASC LIMIT 25`).all()) await withLock(r.id, () => firstContact(r.id));
     // 2. one reminder for silent customers
     for (const r of db.prepare(`SELECT id FROM conversations WHERE owner='bot' AND state IN ('contacted') AND last_customer_at IS NULL
         AND reminders_sent=0 AND first_contact_at<=?`).all(ago('', cfg.reminderMin))) {
@@ -284,7 +320,16 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     const sla = db.prepare(`SELECT c.first_contact_at f, n.attempted_at a FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.first_contact_at IS NOT NULL`).all();
     const within = sla.filter((x) => new Date(x.f) - new Date(x.a) <= cfg.firstContactSlaMin * 60000).length;
     const byOutcome = Object.fromEntries(db.prepare('SELECT COALESCE(outcome,state) o, COUNT(*) n FROM conversations GROUP BY 1').all().map((x) => [x.o, x.n]));
+    // FR-39: the same figures split by brand and by language
+    const split = (col) => db.prepare(`SELECT ${col} k, COUNT(*) total,
+        SUM(c.first_contact_at IS NOT NULL) contacted, SUM(c.last_customer_at IS NOT NULL) replied,
+        SUM(c.id IN (SELECT conversation_id FROM tms_actions WHERE status='done' AND action IN ('reattempt','address','payment_mode'))) rescued,
+        SUM(c.state='opted_out') opted_out, SUM(c.state='handed_to_ops') handed_to_ops,
+        ROUND(SUM(c.cost_channel + c.cost_llm), 2) cost
+      FROM conversations c JOIN ndr_events n USING(ndr_id) GROUP BY 1 ORDER BY total DESC`).all()
+      .map((x) => ({ ...x, key: x.k ?? 'unknown', k: undefined, cost_per_rescue_inr: x.rescued ? Math.round((x.cost / x.rescued) * 100) / 100 : null }));
     return {
+      by_brand: split('n.brand'), by_language: split('c.language'),
       total: q('SELECT COUNT(*) n FROM conversations').n, contacted, replied, rescued: rescuedRows.length,
       rto: q("SELECT COUNT(*) n FROM tms_actions WHERE action='rto' AND status='done'").n,
       opted_out: q("SELECT COUNT(*) n FROM conversations WHERE state='opted_out'").n,

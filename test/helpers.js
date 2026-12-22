@@ -15,9 +15,9 @@ export async function setup({ fail = 0, over = {}, llm } = {}) {
   const db = openDb(':memory:'); seedUsers(db);
   const tms = new TmsClient(cfg, new Limiter(1e9));
   const svc = createService({ cfg, db, tms, now, ...(llm !== undefined ? { llm } : {}) });
-  const mk = (reason = 'CUSTOMER_NOT_REACHABLE', i = 0) => {
+  const mk = async (reason = 'CUSTOMER_NOT_REACHABLE', i = 0) => {
     const ev = mock.list.filter((e) => e.reason_code === reason)[i];
-    const id = svc.ingest(ev, 'test'); svc.firstContact(id); return { id, ev };
+    const id = svc.ingest(ev, 'test'); await svc.firstContact(id); return { id, ev };
   };
   const bot = (id) => db.prepare("SELECT text FROM messages WHERE conversation_id=? AND direction='out' ORDER BY id").all(id).map((m) => m.text);
   const writes = (awb) => mock.state.writes.filter((w) => w.awb === awb);

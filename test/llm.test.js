@@ -18,7 +18,7 @@ test('validate: only the closed schema survives', () => {
 test('LLM resolves a message the rules cannot read, then the normal confirm-then-write path applies', async () => {
   const llm = fake({ intent: 'provide_slot', day_offset: 1, slot: 'afternoon' });
   const s = await setup({ llm });
-  const { id, ev } = s.mk();
+  const { id, ev } = await s.mk();
   await s.svc.onCustomerMessage(id, VAGUE);
   assert.equal(llm.calls.length, 1);
   assert.equal(s.writes(ev.awb).length, 0, 'LLM alone never writes');
@@ -35,7 +35,7 @@ test('LLM resolves a message the rules cannot read, then the normal confirm-then
 test('rules go first: STOP, abuse, dates, yes/no never reach the LLM', async () => {
   const llm = fake({ intent: 'provide_slot', day_offset: 1, slot: 'morning' });
   const s = await setup({ llm });
-  const a = s.mk('CUSTOMER_NOT_REACHABLE', 0), b = s.mk('CUSTOMER_NOT_REACHABLE', 1), c = s.mk('COD_NOT_READY', 0);
+  const a = await s.mk('CUSTOMER_NOT_REACHABLE', 0), b = await s.mk('CUSTOMER_NOT_REACHABLE', 1), c = await s.mk('COD_NOT_READY', 0);
   await s.svc.onCustomerMessage(a.id, 'STOP');
   await s.svc.onCustomerMessage(b.id, 'you are useless idiots');
   await s.svc.onCustomerMessage(c.id, 'kal shaam'); await s.svc.onCustomerMessage(c.id, 'haan');
@@ -47,7 +47,7 @@ test('invalid, empty, failing or null LLM answers fall back to a clarifying ques
   for (const ans of [{ intent: 'hack', day_offset: 1 }, null, { intent: 'unclear' }, new Error('provider down')]) {
     const llm = fake(ans);
     const s = await setup({ llm });
-    const { id, ev } = s.mk();
+    const { id, ev } = await s.mk();
     await s.svc.onCustomerMessage(id, VAGUE);
     assert.ok(/did not understand|Sorry/i.test(s.bot(id).slice(-1)[0]), String(JSON.stringify(ans)));
     await s.svc.onCustomerMessage(id, VAGUE + ' please');
@@ -60,14 +60,14 @@ test('invalid, empty, failing or null LLM answers fall back to a clarifying ques
 test('LLM cannot book a Sunday or a bare "yes" with nothing pending', async () => {
   const s = await setup({ llm: fake({ intent: 'provide_slot', day_offset: 1, slot: 'morning' }) });
   s.clock.t = new Date('2026-12-26T05:00:00Z'); // Saturday: tomorrow is Sunday
-  const { id, ev } = s.mk('CUSTOMER_NOT_REACHABLE', 3);
+  const { id, ev } = await s.mk('CUSTOMER_NOT_REACHABLE', 3);
   await s.svc.onCustomerMessage(id, VAGUE);
   await s.svc.onCustomerMessage(id, 'yes');
   assert.equal(s.writes(ev.awb).length, 0);
   assert.ok(/Sunday/i.test(s.bot(id).join(' ')));
   await s.close();
   const s2 = await setup({ llm: fake({ intent: 'confirm_yes', day_offset: null, slot: null }) });
-  const x = s2.mk();
+  const x = await s2.mk();
   await s2.svc.onCustomerMessage(x.id, 'mmm hmm whatever you think is best madam');
   assert.equal(s2.writes(x.ev.awb).length, 0);
   await s2.close();
@@ -75,7 +75,7 @@ test('LLM cannot book a Sunday or a bare "yes" with nothing pending', async () =
 
 test('LLM saying "stop" or "refuse" still goes through opt-out / confirmation', async () => {
   const s = await setup({ llm: fake((i) => (/leave me alone/.test(i.text) ? { intent: 'stop' } : { intent: 'refuse' })) });
-  const a = s.mk('CUSTOMER_NOT_REACHABLE', 0), b = s.mk('CUSTOMER_REFUSED', 0);
+  const a = await s.mk('CUSTOMER_NOT_REACHABLE', 0), b = await s.mk('CUSTOMER_REFUSED', 0);
   await s.svc.onCustomerMessage(a.id, 'please leave me alone for good');
   assert.deepEqual(s.writes(a.ev.awb).map((w) => w.action), ['opt-out']);
   assert.ok(s.svc.isSuppressed(a.ev.customer.phone));
@@ -88,7 +88,7 @@ test('LLM saying "stop" or "refuse" still goes through opt-out / confirmation', 
 
 test('each LLM call is added to the conversation cost', async () => {
   const s = await setup({ llm: fake({ intent: 'unclear' }), over: { costLlmCall: 0.25 } });
-  const { id } = s.mk();
+  const { id } = await s.mk();
   await s.svc.onCustomerMessage(id, VAGUE);
   assert.equal(s.svc.convRow(id).cost_llm, 0.25);
   await s.close();
@@ -99,7 +99,7 @@ test('PRIVACY: the payload sent to the provider has no name, phone, address, pin
   const bodies = [];
   const llm = createLlm(cfg, async (url, o) => { bodies.push(o.body); return new Response(JSON.stringify({ content: [{ text: '{"intent":"unclear"}' }] }), { status: 200 }); });
   const s = await setup({ llm });
-  const { id, ev } = s.mk('CUSTOMER_NOT_REACHABLE');
+  const { id, ev } = await s.mk('CUSTOMER_NOT_REACHABLE');
   const first = ev.customer.name.split(' ')[0];
   const text = `this is ${ev.customer.name}, my number is ${ev.customer.phone} and pincode 560038, I live near Shanti Apartments Sector 21 so ask for ${first} whenever`;
   await s.svc.onCustomerMessage(id, text);

@@ -136,6 +136,12 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
       if (q.get('reason')) { where.push('n.reason_code=?'); args.push(q.get('reason')); }
       if (q.get('lang')) { where.push('c.language=?'); args.push(q.get('lang')); }
       if (q.get('attention') === '1') where.push('c.needs_attention=1');
+      // age of the NDR since the failed attempt: age=lt1h | 1h-24h | gt24h
+      const cut = (h) => new Date((now ? now() : new Date()).getTime() - h * 3600e3).toISOString();
+      const age = q.get('age');
+      if (age === 'lt1h') { where.push('n.attempted_at>?'); args.push(cut(1)); }
+      else if (age === '1h-24h') { where.push('n.attempted_at<=? AND n.attempted_at>?'); args.push(cut(1), cut(24)); }
+      else if (age === 'gt24h') { where.push('n.attempted_at<=?'); args.push(cut(24)); }
       if (q.get('active') === '1') where.push("c.first_contact_at IS NOT NULL");
       const rows = db.prepare(`SELECT c.id, c.state, c.owner, c.owner_user, c.outcome, c.language, c.needs_attention, c.first_contact_at, c.last_customer_at, c.last_bot_at,
         n.brand, n.reason_code, n.customer_name, n.customer_phone, n.attempted_at, n.address_city city,
@@ -150,7 +156,13 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
       if (!mm[2] && m === 'GET') {
         const actions = db.prepare('SELECT id,action,params,status,attempts,error,created_at,done_at FROM tms_actions WHERE conversation_id=? ORDER BY id').all(id);
         const { customer_phone, items, ...safe } = c;
-        return json(res, 200, { ...safe, customer_phone: maskPhone(customer_phone), messages: msgs(id), actions });
+        // FR-37: first-contact SLA (30 min from the failed attempt)
+        const due = new Date(Date.parse(c.attempted_at) + cfg.firstContactSlaMin * 60000);
+        const nowT = (now ? now() : new Date());
+        const sla = { due_at: due.toISOString(), first_contact_at: c.first_contact_at || null,
+          status: c.first_contact_at ? (new Date(c.first_contact_at) <= due ? 'met' : 'breached') : (nowT > due ? 'breached' : 'running'),
+          minutes: c.first_contact_at ? Math.round((new Date(c.first_contact_at) - Date.parse(c.attempted_at)) / 6000) / 10 : Math.round((nowT - Date.parse(c.attempted_at)) / 6000) / 10 };
+        return json(res, 200, { ...safe, customer_phone: maskPhone(customer_phone), messages: msgs(id), actions, sla });
       }
       try {
         if (mm[2] === 'takeover' && m === 'POST') { await svc.takeover(id, s.email); return json(res, 200, { ok: true }); }

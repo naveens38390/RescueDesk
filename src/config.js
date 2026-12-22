@@ -37,6 +37,7 @@ export function loadConfig(over = {}) {
     llmTimeoutMs: num(e.LLM_TIMEOUT_MS, 6000),
     costChannel: num(e.COST_PER_CONVERSATION_CHANNEL, 1.0),
     costLlmCall: num(e.COST_PER_LLM_CALL, 0.2),
+    alertAfterFailures: num(e.ALERT_AFTER_FAILURES, 3),
     firstContactSlaMin: 30,
     ...over,
   };

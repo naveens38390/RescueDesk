@@ -30,7 +30,7 @@ export async function runEval({ verbose = false, file = 'data/sample_conversatio
   for (const g of gold) {
     const ev = pick(g.reason_code, g.city);
     const convId = svc.ingest(ev, 'eval');
-    svc.firstContact(convId);
+    await svc.firstContact(convId);
     const before = mock.state.writes.length;
     for (const turn of g.customer_turns) await svc.onCustomerMessage(convId, turn);
     if (g.gold.action === 'no_reply') { T = new Date(T.getTime() + 61 * 60000); await svc.tick(); T = new Date(T.getTime() + 121 * 60000); await svc.tick(); T = new Date('2026-12-21T05:00:00Z'); }

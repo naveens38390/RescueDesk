@@ -16,6 +16,8 @@ export class Limiter {
     this.last = now;
   }
   pauseFor(ms) { this.pausedUntil = Math.max(this.pausedUntil, this.clock() + ms); }
+  /** Non-blocking: true if a call with this reserve could go out right now. */
+  canTake(reserve = 0) { this.refill(); return this.pausedUntil <= this.clock() && this.tokens >= 1 + reserve; }
   /** reserve: tokens that must stay free for higher-priority callers (the poller leaves room for writes). */
   async take(reserve = 0) {
     for (;;) {
@@ -86,7 +88,8 @@ export class TmsClient {
   listNdrPage(page, perPage = 50, status = 'open') {
     return this.call('GET', `/v1/ndr?status=${status}&page=${page}&per_page=${perPage}`, undefined, { reserve: this.cfg.tmsWriteReserve ?? 10 });
   }
-  shipment(awb) { return this.call('GET', `/v1/shipments/${encodeURIComponent(awb)}`); }
+  shipment(awb, { reserve = 0 } = {}) { return this.call('GET', `/v1/shipments/${encodeURIComponent(awb)}`, undefined, { reserve }); }
+  canCheckShipment(reserve) { return this.limiter.canTake(reserve); }
   pincode(pin) { return this.call('GET', `/v1/pincodes/${encodeURIComponent(pin)}`); }
   write(action, awb, params, key) {
     const path = {

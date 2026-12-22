@@ -36,7 +36,7 @@ const CASES = [
 for (const [reason, turns, want, check] of CASES) {
   test(`unseen: ${reason} ${JSON.stringify(turns)} -> ${want}`, async () => {
     const s = await setup();
-    const { id, ev } = s.mk(reason);
+    const { id, ev } = await s.mk(reason);
     for (const t of turns) await s.svc.onCustomerMessage(id, t);
     const w = s.writes(ev.awb);
     assert.equal(w[0]?.action || 'none', want, JSON.stringify(s.bot(id).slice(-1)));

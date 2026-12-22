@@ -24,11 +24,12 @@ section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;
 <div id="login" style="display:none"><h2>RescueDesk console</h2><input id="em" placeholder="email" value="agent@example.test"><input id="pw" type="password" placeholder="password" value="agent123"><button class="p" id="lb">Sign in</button><p id="le" style="color:#a00"></p></div>
 <div id="app" style="display:none;flex-direction:column;flex:1;min-height:0">
 <header><h1>RescueDesk · NDR desk</h1><span id="who"></span><button id="poll">Poll TMS now</button><button id="demo">New demo chat</button></header>
-<div id="banner"></div><div id="tiles"></div>
+<div id="banner"></div><div id="tiles"></div><details style="padding:0 16px 6px;font-size:13px"><summary>Breakdown by brand and language</summary><div id="splits" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px"></div></details>
 <main><section><div class="filters">
 <select id="fs"><option value="">all states</option><option>new</option><option>contacted</option><option>awaiting_confirm</option><option>collecting_slot</option><option>collecting_address</option><option>resolved_reattempt</option><option>resolved_rto</option><option>opted_out</option><option>closed_abusive</option><option>handed_to_ops</option></select>
 <select id="fr"><option value="">all reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
 <select id="fl"><option value="">any language</option><option value="en">en</option><option value="hinglish">hinglish</option><option value="hi">hi</option><option value="ta">ta</option></select>
+<select id="fg"><option value="">any age</option><option value="lt1h">under 1 hour</option><option value="1h-24h">1 to 24 hours</option><option value="gt24h">over 24 hours</option></select>
 <label style="font-size:12px"><input type="checkbox" id="fa"> needs attention</label><label style="font-size:12px"><input type="checkbox" id="fc" checked> contacted only</label></div><div id="list"></div></section>
 <section><div id="head" style="padding:8px 12px;border-bottom:1px solid #eee;font-size:14px">Select a conversation</div><div id="log"></div>
 <div id="compose"><input id="ct" placeholder="Take over to reply" disabled><button id="cs" disabled>Send</button><button id="tk" disabled>Take over</button><button id="rl" disabled>Release</button><button id="cl" disabled>Close</button></div></section>
@@ -45,13 +46,15 @@ async function init(){try{const r=await api('/auth/me');me=await r.json()}catch{
  refresh();new EventSource('/api/console/stream').addEventListener('conv',debounce(()=>{refresh();if(sel)open(sel,true)},400));
  setInterval(refresh,15000)}
 function debounce(f,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}}
+function split(title,rows){if(!rows||!rows.length)return null;const w=el('div','split');w.append(el('b','',title));const t=el('table');t.innerHTML='<tr><th></th><th>Total</th><th>Contacted</th><th>Replied</th><th>Rescued</th><th>Cost/rescue</th></tr>';rows.forEach(r=>{const x=t.insertRow();[r.key,r.total,r.contacted,r.replied,r.rescued,r.cost_per_rescue_inr===null?'-':r.cost_per_rescue_inr].forEach(v=>x.insertCell().textContent=v)});w.append(t);return w}
 async function tiles(){const m=await(await api('/metrics')).json();const T=(l,v,bad)=>{const d=el('div','tile'+(bad?' bad':''));d.append(el('b','',v===null?'-':v),el('span','',l));return d};
  const box=$('#tiles');box.innerHTML='';
  [['Contacted',m.contacted],['Replied',m.replied],['Rescued',m.rescued],['RTO',m.rto],['Opted out',m.opted_out],['Handed to ops',m.handed_to_ops],['Needs attention',m.needs_attention,m.needs_attention>0],
   ['Median resolve (min)',m.median_resolve_minutes],['First contact in 30 min %',m.sla_30min_pct],['Cost / rescue (INR)',m.cost_per_rescue_inr,m.cost_per_rescue_inr>10],['Failed writes',m.failed_actions,m.failed_actions>0]].forEach(a=>box.append(T(...a)));
+ {const sp=$('#splits');sp.innerHTML='';[split('By brand',m.by_brand),split('By language',m.by_language)].forEach(x=>x&&sp.append(x))}
  const b=$('#banner');if(m.queued_actions>0){b.style.display='block';b.textContent=`TMS writes queued: ${m.queued_actions} (retrying automatically)`}else b.style.display='none'}
 async function refresh(){tiles().catch(()=>{});
- const q=new URLSearchParams();if($('#fs').value)q.set('state',$('#fs').value);if($('#fr').value)q.set('reason',$('#fr').value);if($('#fl').value)q.set('lang',$('#fl').value);
+ const q=new URLSearchParams();if($('#fs').value)q.set('state',$('#fs').value);if($('#fr').value)q.set('reason',$('#fr').value);if($('#fl').value)q.set('lang',$('#fl').value);if($('#fg').value)q.set('age',$('#fg').value);
  if($('#fa').checked)q.set('attention','1');if($('#fc').checked)q.set('active','1');
  const rows=await(await api('/console/conversations?'+q)).json();const L=$('#list');L.innerHTML='';
  if(!rows.length)L.append(el('div','row','No conversations match.'));
@@ -65,6 +68,7 @@ async function open(id,quiet){sel=id;const c=await(await api('/console/conversat
  const mine=c.owner==='human'&&c.owner_user===me.email;$('#ct').disabled=!mine;$('#cs').disabled=!mine;$('#tk').disabled=c.owner==='human';$('#rl').disabled=!mine;$('#cl').disabled=!mine;
  $('#ct').placeholder=mine?'Type a reply':(c.owner==='human'?'Owned by '+c.owner_user:'Take over to reply');
  const s=$('#side');s.innerHTML='';const h=t=>s.append(el('h3','',t));
+ h('First-contact SLA (30 min)');{const x=c.sla;s.append(el('div','chip '+(x.status==='met'?'ok':x.status==='breached'?'warn':''),`${x.status}: ${x.minutes} min${x.status==='running'?' so far':' to first message'}`))}
  h('Shipment');s.append(el('div','',`Reason: ${c.reason_code}\nAttempt at: ${c.attempted_at}\nCOD: ₹${c.cod_amount}\nPincode on file: ${c.address_pincode}`));s.lastChild.style.whiteSpace='pre-wrap';
  h('Collected');s.append(el('pre','',JSON.stringify(c.slots,null,1)));
  h('TMS actions');const t=el('table');t.innerHTML='<tr><th>Action</th><th>Status</th><th>Tries</th></tr>';c.actions.forEach(a=>{const r=t.insertRow();r.insertCell().textContent=a.action;r.insertCell().textContent=a.status+(a.error?' ('+a.error+')':'');r.insertCell().textContent=a.attempts});s.append(t);

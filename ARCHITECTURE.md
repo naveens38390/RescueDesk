@@ -89,3 +89,14 @@ Real WhatsApp adapter, Postgres, measuring the LLM fallback against the live API
 - Sessions expire after 24 hours on the server, not only in the cookie. The cookie is `Secure` when the proxy says the request was https.
 - `/api/health` caches its TMS check for 60 seconds so an uptime monitor does not use TMS rate-limit tokens.
 - SIGTERM/SIGINT stop the loops and close the database before exit, so a host redeploy does not cut a write in half.
+
+## First-contact safety check (added 2026-12-22)
+Before the first message the service reads the shipment from the TMS. Opted-out customers are suppressed locally and not messaged; shipments already re-attempt-scheduled or dead are closed as `already_resolved`; if the TMS cannot be asked (error, rate limit, no spare tokens) the conversation stays `new` and is retried on the next tick. This makes the TMS, not the local SQLite file, the memory that survives a restart. Trade-off: one extra TMS call per first contact.
+
+## Requirement gaps closed (2026-12-22)
+- **FR-09** When the language is only a guess from the city, the first message carries the same text in a second language (Tamil guess + English, English guess + Hinglish). A stated `preferred_language` gets one language. The language locks on the customer's first reply.
+- **FR-33** Before a re-attempt write, if the TMS already holds a different re-attempt (date or slot) for the parcel, nothing is written; the case goes to the desk as `conflicting_reattempt`. The same date and slot passes through.
+- **FR-34** After `ALERT_AFTER_FAILURES` (default 3) failed tries on a write, the conversation is flagged needs-attention and an audit row `write_stuck` is added. The flag clears when the write succeeds.
+- **FR-36** Console age filter (under 1 hour, 1 to 24 hours, over 24 hours since the failed attempt).
+- **FR-37** Conversation view shows the first-contact SLA: running, met or breached, with minutes.
+- **FR-39** `/api/metrics` returns `by_brand` and `by_language` (total, contacted, replied, rescued, opted out, handed to ops, cost, cost per rescue); the console shows them under "Breakdown by brand and language".
