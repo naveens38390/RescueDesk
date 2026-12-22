@@ -1,0 +1,13 @@
+{
+  "name": "rescuedesk",
+  "version": "1.0.0",
+  "description": "Dellivery NDR rescue: WhatsApp-style chat agent, TMS write-back, ops console",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "mock": "node src/mock-tms.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "eval": "node --disable-warning=ExperimentalWarning eval/run.js"
+  }
+}
