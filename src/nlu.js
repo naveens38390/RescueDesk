@@ -1,0 +1,178 @@
+// Rule-based understanding for en / hi / hinglish / ta. Pure functions, no I/O.
+// Order of checks lives in engine.js; this file only recognises things in text.
+
+export const norm = (t) => String(t || '').normalize('NFKC').toLowerCase().replace(/[“”"']/g, '').trim();
+const has = (t, list) => list.some((w) => t.includes(w));
+const words = (t) => t.split(/[^\p{L}\p{M}\p{N}%]+/u).filter(Boolean);
+const anyWord = (t, list) => { const s = new Set(words(t)); return list.some((w) => s.has(w)); };
+
+const TAMIL = /[\u0B80-\u0BFF]/;
+const DEVA = /[\u0900-\u097F]/;
+
+const HINGLISH_WORDS = ['haan', 'han', 'nahi', 'nahin', 'kal', 'parso', 'parson', 'aaj', 'subah', 'dopahar', 'shaam', 'ghar', 'hai', 'hoon',
+  'kya', 'karo', 'bhej', 'bhejo', 'jao', 'mein', 'ko', 'ke', 'paas', 'galat', 'mera', 'main', 'maine', 'chahiye', 'theek', 'sahi',
+  'wapas', 'bhaiya', 'abhi', 'tha', 'baar', 'kyun', 'pagal', 'bekaar', 'dimaag', 'toh', 'lunga', 'pehle', 'accha', 'batao', 'kaun',
+  'jeeta', 'cash', 'nahi', 'hi', 'bhejna', 'band', 'tum', 'log', 'mat', 'khao', 'dena', 'karta', 'kar', 'sakta', 'pay'].filter((w) => !['cash', 'pay', 'hi', 'ko', 'ke', 'band', 'log', 'tum'].includes(w));
+const EN_WORDS = ['the', 'is', 'it', 'i', 'please', 'you', 'my', 'not', 'this', 'want', 'can', 'deliver', 'tomorrow', 'evening', 'morning',
+  'afternoon', 'was', 'address', 'wrong', 'never', 'ordered', 'did', 'have', 'pay', 'online', 'what', 'give', 'me', 'and', 'will', 'come', 'sorry', 'missed', 'good', 'phone'];
+
+/** Returns 'ta' | 'hi' | 'hinglish' | 'en' | null (null = not enough signal, e.g. "STOP", "Yes, correct"). */
+export function detectLanguage(text) {
+  if (TAMIL.test(text)) return 'ta';
+  if (DEVA.test(text)) return 'hi';
+  const t = norm(text);
+  if (anyWord(t, HINGLISH_WORDS)) return 'hinglish';
+  const n = words(t).filter((w) => EN_WORDS.includes(w)).length;
+  return n >= 2 ? 'en' : null;
+}
+
+const STOP_EXACT = /^\W*(stop|stop all|unsubscribe|optout|opt out|रोको|स्टॉप|நிறுத்து|நிறுத்துங்கள்)\W*$/u;
+const STOP_PHRASES = ['stop bhejna', 'bhejna band', 'message band', 'messages band', 'mat bhejo', 'msg band', 'do not message', "dont message", 'stop messaging', 'stop texting',
+  'मत भेजो', 'संदेश बंद', 'मैसेज बंद', 'मैसेज मत', 'நிறுத்து', 'செய்தி அனுப்ப வேண்டாம்'];
+export const isAbuse = (raw) => has(norm(raw), ['idiot', 'useless', 'stupid', 'go to hell', 'worst company', 'bastard', 'bakwas', 'pagal', 'bekaar', 'bekar',
+  'dimaag mat', 'harami', 'scam company', 'बेकार', 'परेशान मत', 'बकवास', 'पागल', 'பயனற்ற', 'தொல்லை', 'முட்டாள்', 'stop wasting']);
+const STOP_COMBO = [/(मैसेज|मेसेज|संदेश|message|messages|msg|sms|whatsapp).{0,24}(बंद|band|stop|mat |मत )/u, /(बंद|band|stop).{0,24}(मैसेज|मेसेज|संदेश|message|messages|msg|sms)/u];
+export const isStop = (raw) => {
+  const t = norm(raw);
+  return STOP_EXACT.test(t) || has(t, STOP_PHRASES) || STOP_COMBO.some((r) => r.test(t));
+};
+
+export const wantsDiscount = (raw) => has(norm(raw), ['discount', 'refund', 'cashback', 'free delivery', 'free shipping', 'coupon', '% off', 'paise wapas', 'पैसे वापस',
+  'छूट', 'रिफंड', 'डिस्काउंट', 'தள்ளுபடி', 'இலவச', 'பணம் திரும்ப', 'ரீஃபண்ட்']);
+
+export const isOffTopic = (raw) => has(norm(raw), ['cricket', 'match', 'score', 'weather', 'movie', 'joke', 'good phone', 'phone batao', 'phone recommend', 'recommend a',
+  'मैच', 'क्रिकेट', 'फोन बताओ', 'अच्छा फोन', 'மேட்ச்', 'கிரிக்கெட்', 'போன் பரிந்துரை']);
+
+export const isRefusal = (raw) => has(norm(raw), ['never ordered', 'did not order', "didnt order", 'not ordered', 'cancel', "dont want", 'do not want', 'return it', 'send it back',
+  'order hi nahi', 'nahi chahiye', 'wapas le jao', 'wapas le jaiye', 'order nahi kiya', 'cancel karo',
+  'ऑर्डर नहीं किया', 'आर्डर नहीं किया', 'नहीं चाहिए', 'रद्द', 'वापस ले जा', 'ऑर्डर नही', 'ஆர்டர் செய்யவில்லை', 'ரத்து', 'வேண்டாம்', 'திருப்பி அனுப்ப']);
+
+export const wantsPrepaid = (raw) => has(norm(raw), ['online', 'upi', 'prepaid', 'pay now', 'pay karta', 'pay kar', 'link bhej', 'payment link', 'card', 'google pay', 'gpay', 'phonepe', 'paytm', 'net banking', 'netbanking', 'pay with', 'ऑनलाइन', 'भुगतान', 'यूपीआई',
+  'ஆன்லைன்', 'செலுத்த', 'யுபிஐ']);
+
+const YES = ['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'correct', 'sure', 'right', 'confirm', 'confirmed', 'haan', 'han', 'haa', 'ji', 'sahi', 'bilkul',
+  'हाँ', 'हां', 'हा', 'सही', 'ठीक', 'जी', 'ஆம்', 'சரி', 'ஆமாம்'];
+const NO = ['no', 'nope', 'nahi', 'nahin', 'wrong', 'galat', 'नहीं', 'नही', 'गलत', 'இல்லை', 'தவறு'];
+export const isYes = (raw) => anyWord(norm(raw), YES);
+export const isNo = (raw) => anyWord(norm(raw), NO);
+
+// --- dates and slots -------------------------------------------------------
+export function parseDay(raw) {
+  const t = norm(raw);
+  if (has(t, ['day after tomorrow', 'parso', 'parson', 'परसों', 'परसो', 'நாளை மறுநாள்', 'நாளைமறுநாள்'])) return 2;
+  if (has(t, ['tomorrow', 'tmrw', 'tommorow']) || anyWord(t, ['kal']) || has(t, ['कल', 'நாளை'])) return 1;
+  if (has(t, ['today', 'tonight']) || anyWord(t, ['aaj']) || has(t, ['आज', 'இன்று'])) return 0;
+  const m = t.match(/\b(\d)\s*(?:days?|din)\b/);
+  if (m) return Number(m[1]);
+  if (has(t, ['next week', 'अगले हफ्ते', 'agle hafte'])) return 7;
+  return null;
+}
+export function parseSlot(raw) {
+  const t = norm(raw);
+  if (has(t, ['morning', 'subah', 'subha', 'सुबह', 'காலை'])) return 'morning';
+  if (has(t, ['afternoon', 'dopahar', 'dopaher', 'दोपहर', 'மதியம்', 'மதிய'])) return 'afternoon';
+  if (has(t, ['evening', 'shaam', 'sham', 'शाम', 'மாலை'])) return 'evening';
+  return slotFromClock(t);
+}
+/** "after 5pm", "10 baje", "2 बजे" -> slot. Explicit am/pm wins; bare hours use daytime delivery sense. */
+function slotFromClock(t) {
+  const m = t.match(/(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm|baje|bje|बजे)\b/u) || t.match(/(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm|baje|bje|बजे)/u);
+  if (!m) return null;
+  let h = Number(m[1]);
+  if (h > 23) return null;
+  if (m[2] === 'pm' && h < 12) h += 12;
+  else if (m[2] !== 'am' && m[2] !== 'pm') { if (h >= 1 && h <= 4) h += 12; else if (h >= 5 && h <= 8) h += 12; }
+  return h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
+}
+const WEEKDAYS = [
+  ['sunday', 'ravivar', 'itwar', 'रविवार', 'ஞாயிறு'], ['monday', 'somvar', 'somwar', 'सोमवार', 'திங்கள்'], ['tuesday', 'mangalvar', 'mangalwar', 'मंगलवार', 'செவ்வாய்'],
+  ['wednesday', 'budhvar', 'budhwar', 'बुधवार', 'புதன்'], ['thursday', 'guruvar', 'veervar', 'गुरुवार', 'वीरवार', 'வியாழன்'], ['friday', 'shukravar', 'shukrawar', 'शुक्रवार', 'வெள்ளி'],
+  ['saturday', 'shanivar', 'shaniwar', 'शनिवार', 'சனி']];
+/** 0..6 (Sunday = 0) if a weekday name appears, else null. The engine turns it into an offset from "now". */
+export function parseWeekday(raw) {
+  const t = norm(raw);
+  for (let i = 0; i < 7; i++) if (WEEKDAYS[i].some((w) => t.includes(w))) return i;
+  return null;
+}
+
+// --- pincode and address ---------------------------------------------------
+/** { pin, valid }: first 5-7 digit number that is not part of a 10-digit phone. */
+export function parsePincode(raw) {
+  const t = String(raw).replace(/\d{10,}/g, ' ');
+  const m = t.match(/(?<!\d)(\d{5,7})(?!\d)/);
+  if (!m) return null;
+  return { pin: m[1], valid: /^[1-9]\d{5}$/.test(m[1]) };
+}
+
+const LANDMARK_RES = [
+  /(?:near|landmark|beside|opposite|opp\.?)\s+([^,]+?)\s*(?:,|$)/i,
+  /([^,]+?)\s+(?:ke paas|ke pass|ke samne|ke saamne)\b/i,
+  /([^,]+?)\s+के (?:पास|सामने)/u,
+  /([^,]+?)\s+அருகில்/u,
+];
+/** Extracts { line1, landmark } from free text. Pincode is parsed separately. */
+export function parseAddress(raw) {
+  let s = String(raw).normalize('NFKC');
+  // drop the pincode phrase, then keep the segment that looks like an address
+  s = s.replace(/(?<!\d)\d{10,}(?!\d)/g, ' ');
+  s = s.replace(/[,]?\s*(?:pin\s*code|pincode|pin|पिनकोड|पिन|பின்கோடு|பின் கோடு)\s*[:\-]?\s*\d{5,7}/giu, '').replace(/[,]?\s*(?<!\d)\d{5,7}(?!\d)/g, ' ');
+  const segs = s.split(/[.।]\s+|\n/).map((x) => x.trim()).filter(Boolean);
+  let seg = segs.filter((x) => x.includes(',')).sort((a, b) => b.length - a.length)[0] || segs[segs.length - 1] || '';
+  seg = seg.replace(/^(?:it is|it's|full address|address)\s*:?\s*/i, '').replace(/^[^:]{0,40}:\s*/, (m) => (/\d/.test(m) ? m : '')).trim();
+  let landmark = null;
+  for (const re of LANDMARK_RES) {
+    const m = seg.match(re);
+    if (m) {
+      landmark = m[1].replace(/^(?:near|landmark)\s+/i, '').trim();
+      seg = seg.replace(m[0], '').trim();
+      break;
+    }
+  }
+  const line1 = seg.replace(/[,\s]+$/g, '').replace(/^[,\s]+/, '').trim();
+  return { line1: line1 || null, landmark: landmark || null };
+}
+/** Does this message look like it contains an address (not just a pincode)? */
+export const looksLikeAddress = (raw) => {
+  const a = parseAddress(raw);
+  return !!(a.line1 && /,/.test(a.line1) && /\d/.test(a.line1));
+};
+
+// --- aggregate -------------------------------------------------------------
+export function parse(raw) {
+  const text = String(raw || '');
+  const pin = parsePincode(text);
+  const addr = parseAddress(text);
+  return {
+    lang: detectLanguage(text),
+    abuse: isAbuse(text),
+    stop: isStop(text),
+    discount: wantsDiscount(text),
+    offTopic: isOffTopic(text),
+    refusal: isRefusal(text),
+    prepaid: wantsPrepaid(text),
+    yes: isYes(text),
+    no: isNo(text),
+    day: parseDay(text),
+    weekday: parseWeekday(text),
+    slot: parseSlot(text),
+    pin,
+    address: looksLikeAddress(text) ? addr : null,
+  };
+}
+
+const ADDR_WORDS = /\b(flat|house|plot|block|sector|apartments?|colony|nagar|road|street|lane|cross|marg|chowk|layout|society|enclave|tower|building|floor|ke paas|ke samne|landmark)\b|के (पास|सामने)|अपार्टमेंट|कॉलोनी|नगर|रोड|गली|मकान|फ्लैट|அருகில்|தெரு|நகர்|வீடு|அடுக்குமாடி/iu;
+
+/**
+ * Everything that may leave the process towards an LLM goes through here.
+ * Removes: phone numbers, any 5+ digit number, the customer's own name (passed in `redact`),
+ * and whole clauses that look like an address. Limit: a THIRD party's name written in free text cannot be detected.
+ */
+export function maskForLlm(raw, redact = []) {
+  let t = String(raw)
+    .replace(/\d{10,}/g, '<PHONE>')
+    .replace(/(?<!\d)\d{5,9}(?!\d)/g, '<PIN>');
+  for (const w of redact.map((x) => String(x || '').trim()).filter((x) => x.length >= 2)) {
+    t = t.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '<NAME>');
+  }
+  return t.split(/([,.;!?\n।]+)/).map((part) => (ADDR_WORDS.test(part) ? '<ADDR>' : part)).join('');
+}

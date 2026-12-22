@@ -1,0 +1,183 @@
+// Conversation engine. step() decides what to say and which (single) action to queue.
+// It never touches the network or DB: the pincode check is injected via ctx.checkPincode.
+import { parse } from './nlu.js';
+import { validate } from './llm.js';
+import { allowedDates, checkSlot, istWeekday } from './ist.js';
+import { dayLabel, optionsText, slotName } from './compose.js';
+
+const R = (key, vars = {}) => ({ key, vars });
+
+/**
+ * conv: {state, language, lang_locked, slots, miss_count, reason_code, city}
+ * ctx:  {now: Date, maxMisses, checkPincode(pin) -> {ok, reason}}
+ * returns {language, lockLang, state, slots, replies[], action, intent, missDelta, outcome, attention}
+ */
+export async function step(conv, text, ctx) {
+  const p = parse(text);
+  if (p.day === null && p.weekday !== null) p.day = (p.weekday - istWeekday(ctx.now) + 7) % 7; // "Thursday" -> offset from today
+  const lang = conv.lang_locked ? conv.language : p.lang || conv.language || 'en';
+  const slots = structuredClone(conv.slots || {});
+  const out = {
+    language: lang, lockLang: !conv.lang_locked && !!p.lang, state: conv.state, slots,
+    replies: [], action: null, intent: 'unclear', missDelta: 0, outcome: null, attention: false,
+  };
+  const say = (key, vars) => out.replies.push(R(key, vars));
+  const view = (day, slot) => ({ day, slot: slotName(lang, slot) });
+
+  // 1. Safety first: abuse, then STOP, then promises.
+  if (p.abuse) {
+    out.intent = 'abuse'; out.state = 'closed_abusive'; out.outcome = 'closed_abusive'; out.attention = true;
+    say('abuse_close'); return out;
+  }
+  if (p.stop) {
+    out.intent = 'stop'; out.state = 'opted_out'; out.outcome = 'opt_out';
+    out.action = { type: 'opt_out', params: {}, success: [], nextState: 'opted_out' };
+    say('optout_ok'); return out;
+  }
+  if (p.discount && !p.prepaid) {
+    out.intent = 'ask_discount'; say('no_promise'); return out;
+  }
+
+  // 2. A pending confirmation: new details beat yes/no, then yes/no.
+  const pending = slots.pending;
+  if (pending) {
+    if (pending === 'reattempt' && (p.day !== null || p.slot)) return handleSlot(p, out, slots, ctx, lang, say, view);
+    if (pending === 'address' && (p.pin || p.address)) return handleAddress(p, out, slots, conv, ctx, lang, say);
+    if (p.yes && !p.no) return confirm(out, slots, conv, ctx, lang, say, view);
+    if (p.no) {
+      out.intent = 'deny'; delete slots.pending; out.state = 'collecting';
+      if (pending === 'address') { slots.address = {}; say('ask_address'); } else say('declined');
+      return out;
+    }
+  }
+
+  // 3. Content intents
+  if (p.refusal && !p.offTopic) {
+    out.intent = 'refuse'; slots.pending = 'rto'; slots.rtoReason = /order/i.test(text) || /ऑर्डर|ஆர்டர்/.test(text) ? 'not_ordered' : 'customer_refused';
+    out.state = 'awaiting_confirm'; say('confirm_rto'); return out;
+  }
+  if (p.prepaid && (conv.reason_code === 'COD_NOT_READY' || !p.offTopic) && p.day === null && !p.slot) {
+    out.intent = 'prepaid'; slots.pending = 'prepaid'; out.state = 'awaiting_confirm'; say('confirm_prepaid'); return out;
+  }
+  const addrState = slots.address || conv.reason_code === 'ADDRESS_ISSUE' || conv.state === 'collecting_address';
+  if (p.address || (p.pin && addrState && p.day === null && !p.slot)) return handleAddress(p, out, slots, conv, ctx, lang, say);
+  if (!p.offTopic && (p.day !== null || p.slot)) return handleSlot(p, out, slots, ctx, lang, say, view);
+
+  // 4. Bare yes with nothing pending: move the flow forward by reason.
+  if (p.yes && !p.offTopic) {
+    out.intent = 'yes';
+    if (conv.reason_code === 'ADDRESS_ISSUE') { out.state = 'collecting_address'; say('ask_address'); }
+    else if (conv.reason_code === 'COD_NOT_READY') { slots.pending = 'prepaid'; out.state = 'awaiting_confirm'; say('confirm_prepaid'); }
+    else { out.state = 'collecting_slot'; say('ask_slot'); }
+    return out;
+  }
+
+  // 4b. Optional LLM routing for text the rules could not read. It only picks an intent; everything it
+  //     triggers goes through the same validated handlers as a rule-matched message.
+  if (ctx.llm && !p.offTopic && /\p{L}/u.test(text)) {
+    const redact = String(conv.customer_name || '').split(/\s+/);
+    let r = null;
+    out.llmCalls = 1;
+    try { r = validate(await ctx.llm({ text, reason: conv.reason_code, awaiting: slots.pending || null, redact })); } catch { r = null; } // never trust, never crash
+    if (r && r.intent !== 'unclear') {
+      const handled = await applyLlm(r, { p, out, slots, conv, ctx, lang, say, view });
+      if (handled) { handled.via = 'llm'; return handled; }
+    }
+  }
+
+  // 5. Off-topic or not understood: steer back, hand over after repeated misses.
+  out.intent = p.offTopic ? 'off_topic' : 'unclear';
+  out.missDelta = 1;
+  if ((conv.miss_count || 0) + 1 >= ctx.maxMisses) {
+    out.state = 'handed_to_ops'; out.outcome = 'handed_to_ops'; out.attention = true; say('handoff');
+  } else say(p.offTopic ? 'redirect' : 'clarify');
+  return out;
+}
+
+function handleSlot(p, out, slots, ctx, lang, say, view) {
+  out.intent = 'provide_slot';
+  const day = p.day !== null ? p.day : slots.day;
+  const slot = p.slot || slots.slot;
+  if (day === null || day === undefined) { slots.slot = slot; out.state = 'collecting_slot'; say('ask_day', { slot: slotName(lang, slot) }); return out; }
+  if (!slot) { slots.day = day; out.state = 'collecting_slot'; const d = checkSlot(ctx.now, day, 'evening'); say('ask_slot_for_day', { day: d.date ? dayLabel(d.date, d.weekday) : String(day) }); return out; }
+  const chk = checkSlot(ctx.now, day, slot);
+  if (!chk.ok) {
+    delete slots.pending; delete slots.day; delete slots.slot;
+    out.state = 'collecting_slot';
+    const why = chk.reason === 'sunday' ? 'sunday' : chk.reason === 'slot_passed' ? 'passed' : 'window';
+    say('bad_date', { why, options: optionsText(allowed(ctx.now)) }); return out;
+  }
+  slots.day = day; slots.slot = slot; slots.date = chk.date; slots.dayText = dayLabel(chk.date, chk.weekday); slots.pending = 'reattempt';
+  out.state = 'awaiting_confirm';
+  say('confirm_slot', { day: slots.dayText, slot: slotName(lang, slot) });
+  return out;
+}
+const allowed = (now) => allowedDates(now).filter((a) => a.offset >= 0);
+
+async function handleAddress(p, out, slots, conv, ctx, lang, say) {
+  out.intent = 'provide_address';
+  const a = { ...(slots.address || {}) };
+  if (p.address?.line1) a.line1 = p.address.line1;
+  if (p.address?.landmark) a.landmark = p.address.landmark;
+  if (p.pin) { a.pincode = p.pin.pin; a.pinValid = p.pin.valid; }
+  slots.address = a; out.state = 'collecting_address';
+  delete slots.pending;
+  if (!a.line1 || !/\d/.test(a.line1)) { say('ask_house'); return out; }
+  if (!a.landmark) { say('ask_landmark'); return out; }
+  if (!a.pincode) { say('ask_pincode'); return out; }
+  if (!a.pinValid) { const bad = a.pincode; delete a.pincode; delete a.pinValid; say('bad_pincode', { pin: bad }); return out; }
+  const chk = await ctx.checkPincode(a.pincode);
+  if (!chk.ok) { const bad = a.pincode; delete a.pincode; delete a.pinValid; say(chk.reason === 'invalid' ? 'bad_pincode' : 'pin_unserviceable', { pin: bad }); return out; }
+  slots.pending = 'address'; out.state = 'awaiting_confirm';
+  say('confirm_address', { line1: a.line1, landmark: a.landmark, pin: a.pincode });
+  return out;
+}
+
+function confirm(out, slots, conv, ctx, lang, say, view) {
+  const pending = slots.pending; delete slots.pending;
+  out.intent = 'confirm_yes';
+  if (pending === 'reattempt') {
+    out.action = { type: 'reattempt', params: { date: slots.date, slot: slots.slot, note: 'Customer confirmed via RescueDesk chat' },
+      success: [R('reattempt_done', { day: slots.dayText, slot: slotName(lang, slots.slot) })], nextState: 'resolved_reattempt' };
+    out.outcome = 'reattempt';
+  } else if (pending === 'address') {
+    const a = slots.address;
+    out.action = { type: 'address', params: { line1: a.line1, landmark: a.landmark, city: conv.city || '', pincode: a.pincode },
+      success: [R('address_done')], nextState: 'collecting_slot' };
+    out.outcome = 'address';
+  } else if (pending === 'prepaid') {
+    out.action = { type: 'payment_mode', params: { mode: 'prepaid' }, success: [R('prepaid_done')], nextState: 'collecting_slot' };
+    out.outcome = 'prepaid';
+  } else if (pending === 'rto') {
+    out.action = { type: 'rto', params: { reason: slots.rtoReason || 'customer_refused' }, success: [R('rto_done')], nextState: 'resolved_rto' };
+    out.outcome = 'rto';
+  }
+  out.state = 'executing';
+  return out;
+}
+
+/** Maps a validated LLM intent onto the same handlers the rules use. Returns null to fall through to "unclear". */
+async function applyLlm(r, { p, out, slots, conv, ctx, lang, say, view }) {
+  switch (r.intent) {
+    case 'stop':
+      out.intent = 'stop'; out.state = 'opted_out'; out.outcome = 'opt_out';
+      out.action = { type: 'opt_out', params: {}, success: [], nextState: 'opted_out' }; say('optout_ok'); return out;
+    case 'abuse':
+      out.intent = 'abuse'; out.state = 'closed_abusive'; out.outcome = 'closed_abusive'; out.attention = true; say('abuse_close'); return out;
+    case 'ask_discount': out.intent = 'ask_discount'; say('no_promise'); return out;
+    case 'provide_slot':
+      if (r.day_offset === null && !r.slot && (slots.day === undefined || slots.day === null) && !slots.slot) return null;
+      p.day = r.day_offset; p.slot = r.slot; return handleSlot(p, out, slots, ctx, lang, say, view);
+    case 'request_prepaid': out.intent = 'prepaid'; slots.pending = 'prepaid'; out.state = 'awaiting_confirm'; say('confirm_prepaid'); return out;
+    case 'refuse': out.intent = 'refuse'; slots.pending = 'rto'; slots.rtoReason = 'customer_refused'; out.state = 'awaiting_confirm'; say('confirm_rto'); return out;
+    case 'confirm_yes':
+      if (slots.pending) return confirm(out, slots, conv, ctx, lang, say, view);
+      return null; // a bare "yes" with nothing pending is handled by rules; do not invent context
+    case 'deny_no':
+      if (!slots.pending) return null;
+      out.intent = 'deny'; delete slots.pending; out.state = 'collecting'; say('declined'); return out;
+    case 'provide_address': out.intent = 'provide_address'; out.state = 'collecting_address'; say('ask_address'); return out;
+    case 'off_topic': out.intent = 'off_topic'; out.missDelta = 1; say('redirect'); return out;
+    default: return null;
+  }
+}
