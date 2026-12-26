@@ -265,14 +265,27 @@ const FALLBACK = {
 export const isForbidden = (text) => FORBIDDEN.test(String(text));
 export const guard = (text, lang, safe = false) => (!safe && FORBIDDEN.test(text) ? FALLBACK[lang] || FALLBACK.en : text);
 
-/** Render a reply key into {text, chips}. */
+// On a Saturday "tomorrow" is a Sunday, when nothing can be booked, so it is never offered as an example.
+const NO_SUNDAY = {
+  en: { text: [['"tomorrow evening"', '"day after tomorrow evening"'], ['today, tomorrow or the day after?', 'today or the day after tomorrow?']], chip: ['Tomorrow ', 'Day after tomorrow '] },
+  hinglish: { text: [['"kal shaam"', '"parso shaam"'], ['aaj, kal ya parso?', 'aaj ya parso?']], chip: ['Kal ', 'Parso '] },
+  hi: { text: [['"कल शाम"', '"परसों शाम"'], ['आज, कल या परसों?', 'आज या परसों?']], chip: ['कल ', 'परसों '] },
+  ta: { text: [['"நாளை மாலை"', '"நாளை மறுநாள் மாலை"'], ['இன்று, நாளை அல்லது நாளை மறுநாள்?', 'இன்று அல்லது நாளை மறுநாள்?']], chip: ['நாளை ', 'நாளை மறுநாள் '] },
+};
+
+/** Render a reply key into {text, chips}. Set vars.tomorrowIsSunday to keep Sunday out of the examples. */
 export function render(key, lang, vars = {}) {
   const l = LANGS.includes(lang) ? lang : 'en';
   const t = T[key];
   if (!t) throw new Error('unknown reply key ' + key);
   const v = key === 'bad_date' && T['why_' + vars.why] ? { ...vars, why: T['why_' + vars.why][l]() } : vars;
-  const text = guard(t[l](v), l, !!t.safe);
-  return { text, chips: t.chips?.[l] || null, key };
+  let text = guard(t[l](v), l, !!t.safe);
+  let chips = t.chips?.[l] || null;
+  if (vars.tomorrowIsSunday) {
+    for (const [from, to] of NO_SUNDAY[l].text) text = text.replace(from, to);
+    chips = chips?.map((c) => c.replace(...NO_SUNDAY[l].chip)) || null;
+  }
+  return { text, chips, key };
 }
 export const whyText = (kind, lang) => T['why_' + kind][LANGS.includes(lang) ? lang : 'en']();
 export const _templates = T;

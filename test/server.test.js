@@ -6,11 +6,14 @@ import { openDb } from '../src/db.js';
 import { TmsClient, Limiter } from '../src/tms.js';
 import { loadConfig } from '../src/config.js';
 
+// A fixed Monday: on a real Saturday "kal" is a Sunday and nothing can be booked.
+const now = () => new Date('2026-12-21T05:00:00Z');
+
 async function boot() {
-  const mock = createMock({ port: 0, ratePerMin: 1e9 });
+  const mock = createMock({ port: 0, ratePerMin: 1e9, now });
   const mp = await mock.start();
   const cfg = loadConfig({ tmsBase: `http://localhost:${mp}`, tmsKey: 'k', tmsRate: 1e9, webhookSecret: 'sek', salt: 't' });
-  const app = createServer(cfg, { db: openDb(':memory:'), tms: new TmsClient(cfg, new Limiter(1e9)) });
+  const app = createServer(cfg, { db: openDb(':memory:'), tms: new TmsClient(cfg, new Limiter(1e9)), now });
   await new Promise((r) => app.server.listen(0, r));
   const base = `http://localhost:${app.server.address().port}`;
   const J = (path, o = {}) => fetch(base + path, { headers: { 'Content-Type': 'application/json', ...(o.headers || {}) }, ...o });

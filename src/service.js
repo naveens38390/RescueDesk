@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { nowIso, audit, phoneHash } from './db.js';
 import { TmsError, TmsClient, Limiter, idemKey } from './tms.js';
+import { istWeekday } from './ist.js';
 import { step } from './engine.js';
 import { parse } from './nlu.js';
 import { log } from './log.js';
@@ -98,7 +99,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     return true;
   }
   const say = (conv, key, vars = {}, lang = conv.language, sender = 'bot', opts) => {
-    const r = render(key, lang, { ops: cfg.opsContact, ...vars });
+    const r = render(key, lang, { ops: cfg.opsContact, tomorrowIsSunday: istWeekday(now()) === 6, ...vars });
     return send(conv, r, sender, opts);
   };
 
@@ -204,7 +205,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     const guessed = !['en', 'hi', 'ta'].includes(conv.preferred_language);
     const altRaw = !guessed ? null : lang === 'ta' ? 'en' : lang === 'en' ? 'hinglish' : null;
     const alt = altRaw && brands.forBrand(conv.brand).languages.includes(altRaw) ? altRaw : null;
-    const V = { ops: cfg.opsContact, ...vars };
+    const V = { ops: cfg.opsContact, tomorrowIsSunday: istWeekday(now()) === 6, ...vars };
     const main = render(firstKey(conv.reason_code), lang, V);
     const opener = alt ? { ...main, text: main.text + '\n\n' + render(firstKey(conv.reason_code), alt, V).text } : main;
     if (send(conv, opener, 'bot')) {
