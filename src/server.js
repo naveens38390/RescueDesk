@@ -147,7 +147,8 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
     if (m === 'GET' && p === '/api/health') {
       if (Date.now() - healthCache.at > 60000) {
         healthCache = { at: Date.now(), tms: healthCache.tms }; // one probe at a time
-        try { await tms.pincode('560038'); healthCache.tms = 'reachable'; } catch { healthCache.tms = 'unreachable'; }
+        if (tms.lastOkAt > Date.now() - 120000) healthCache.tms = 'reachable'; // regular traffic already proves it
+        else try { await tms.pincode('560038', { budgetMs: 3000 }); healthCache.tms = 'reachable'; } catch { healthCache.tms = 'unreachable'; }
       }
       let dbOk = true;
       try { db.prepare('SELECT 1').get(); } catch { dbOk = false; }
@@ -218,11 +219,14 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
       limit(req, 'demo', 10);
       const b = await readBody(req);
       const reason = typeof b.reason === 'string' ? b.reason : null;
-      const row = db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state IN ('new') AND n.source IN ('poll','webhook','demo')
-        ${reason ? 'AND n.reason_code=?' : ''} ORDER BY n.attempted_at DESC LIMIT 1`).get(...(reason ? [reason] : []));
-      if (!row) return fail(res, 404, 'NOT_FOUND', 'no untouched NDR yet (wait for the first poll)');
-      await svc.firstContact(row.id);
-      return json(res, 200, { id: row.id });
+      try {
+        const id = await svc.startDemo(reason);
+        if (!id) return fail(res, 404, 'NOT_FOUND', 'no untouched NDR yet (wait for the first poll)');
+        return json(res, 200, { id });
+      } catch (e) {
+        if (e.message === 'BUSY') return fail(res, 503, 'TMS_BUSY', 'the delivery system is busy, please try again in a few seconds');
+        throw e;
+      }
     }
 
     // ---- test hooks for the contest's automated tests (off unless EVAL_HOOKS_ENABLED=true) ----
@@ -279,7 +283,7 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
     }
     if (m === 'POST' && p === '/api/admin/poll') {
       limit(req, 'poll', 4);
-      try { return json(res, 200, await svc.pollOnce()); }
+      try { return json(res, 200, await svc.pollLatest()); }
       catch (e) { log('warn', 'manual_poll_failed', { error: e.message }); return fail(res, 502, 'TMS_UNAVAILABLE', 'the TMS could not be read'); }
     }
     if ((mm = p.match(/^\/api\/console\/actions\/(\d{1,12})\/retry$/)) && m === 'POST') {
@@ -368,12 +372,16 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
   let timers = [];
   const startLoops = () => {
     const safe = (name, fn) => async () => { try { await fn(); } catch (e) { log('error', name + '_failed', { error: e.message }); } };
-    const poll = safe('poll', async () => { const r = await svc.pollOnce(); if (r.added) log('info', 'poll', { added: r.added, open: r.total }); });
+    const report = (r) => { if (r.added) log('info', 'poll', { added: r.added, open: r.total }); };
+    // Every minute: only the end of the feed. Every few minutes: the whole feed, which also notices NDRs closed elsewhere.
+    const poll = safe('poll', async () => report(await svc.pollLatest()));
+    const fullPoll = safe('full_poll', async () => report(await svc.pollOnce()));
     const housekeeping = safe('housekeeping', async () => {
       purgeOld(db, cfg.retentionDays, clock());
       if (cfg.backupDir) backup(db, cfg.backupDir, clock());
     });
-    poll(); housekeeping();
+    fullPoll(); housekeeping();
+    timers.push(setInterval(fullPoll, cfg.fullPollMin * 60000));
     timers.push(setInterval(poll, cfg.pollSec * 1000));
     timers.push(setInterval(safe('tick', () => svc.tick()), 5000));
     timers.push(setInterval(safe('status', async () => { svc.status(); }), 60000));

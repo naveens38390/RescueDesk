@@ -24,6 +24,7 @@ export function loadConfig(over = {}) {
     tmsWriteReserve: num(e.TMS_WRITE_RESERVE, 10),
     webhookSecret: e.TMS_WEBHOOK_SECRET || '',
     pollSec: num(e.POLL_INTERVAL_SEC, 60),
+    fullPollMin: num(e.FULL_POLL_INTERVAL_MIN, 10),
     reminderMin: num(e.REMINDER_DELAY_MIN, 60),
     handoffMin: num(e.HANDOFF_DELAY_MIN, 120),
     maxMisses: 2,

@@ -76,8 +76,8 @@ Updated at the end of each build step. See the table at the bottom for the lates
 
 ## Latest results
 - Line coverage of `src/`: 96% (`npm run coverage`).
-- Load test (5,000 conversations, mock TMS, this laptop): none lost, no duplicate writes, reply time p95 0.83 s with 50 customers writing at once. The real TMS limit caps first contact near 20 a minute.
-- `npm test`: 125 tests, 125 pass (opt-out in every state, crash recovery, roles, input limits, retention and log masking, parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps, test hooks, brand config).
+- Load test (5,000 conversations, mock TMS, this laptop): none lost, no duplicate writes, reply time p95 0.87 s with 50 customers writing at once. The real TMS limit caps first contact near 20 a minute.
+- `npm test`: 131 tests, 131 pass (opt-out in every state, crash recovery, roles, input limits, retention and log masking, parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps, test hooks, brand config).
 - `npm run eval`: 300/300 gold conversations pass against the mock TMS (en 94/94, hinglish 88/88, hi 69/69, ta 49/49).
 - **Caution:** I read the gold phrasings while writing the rules, so 100% is optimistic for real customers. The tests also use phrasings that are not in the gold set, but that is a small sample. Treat the gold score as a regression suite, not a forecast.
 - Verified once against the **real sandbox**: a chat re-attempt for "kal shaam" produced `REATTEMPT_SCHEDULED` for the next day, evening, on the TMS shipment.
@@ -146,11 +146,13 @@ I used **Claude Code (Anthropic, Claude Sonnet 5.5)** as my coding assistant for
 | 2026-12-22 | Claude Code | Hardening: security headers, login throttling, session expiry, Secure cookie, cached health check, graceful shutdown | New automated tests in `test/hardening.test.js` |
 | 2026-12-22 | Claude Code | Walked me through Render deployment | I created the GitHub repo, pushed the commits and deployed it myself |
 | 2026-12-23 | Claude Code (Claude Sonnet 5.6) | Audited the planning documents against the code; fixed the gaps (opt-out in every state, crash recovery, roles, rate limits, privacy retention, alerts, console and chat improvements) | 123 automated tests, the 300-conversation eval, a 5,000-conversation load test, and a browser check against the mock TMS. The Docker image was not built locally |
+| 2026-12-26 | Claude Code (Claude Opus 5.6 and Claude Sonnet 5.6) | Fixed the Saturday example; checked the live site and fixed what it showed: replies of up to 48 seconds and chats opening empty when the TMS call budget was used up | 131 automated tests, the eval, the load test, a feature check against the mock TMS, and a run against a mock with the real 30/min limit |
 
 What I did myself: chose the contest problem scope, created the repository and pushed every commit, set up and ran the Render deployment, and decided to defer git and hosting until the code was done. The AI did not hold or see my GitHub or Render credentials. The sandbox TMS key is only set as an environment variable on the host, never in the repository.
 
 ## Known limitations
-- Polling the full 2,000-NDR feed takes about 80 seconds against the real sandbox (40 pages at 30 requests/min, with 10 tokens kept free for writes).
+- The first full read of the 2,000-NDR feed takes about two to three minutes (40 pages, sharing 20 calls a minute with first messages; the other 10 are kept for customers who are waiting). After that, a one-minute check reads only the end of the feed.
+- If the TMS call budget is used up, "Start demo chat" says the delivery system is busy instead of opening a chat; trying again within a minute works.
 - A reply that arrives after the server restarts while a write is queued is still sent, but the friendly success message uses a default text.
 - The LLM fallback has only been tested against a fake provider, never the live API.
 - Intent rules are tuned on the gold set; free-form phrasing outside it falls back to a clarifying question and then to the desk.
@@ -159,4 +161,4 @@ What I did myself: chose the contest problem scope, created the repository and p
 - Language detection is word-list based. Unusual phrasing falls back to a clarifying question and then to the desk.
 - The real TMS response shapes were taken from its docs page; fields not documented are read defensively.
 - **Hosting is on a free tier.** The service sleeps after about 15 minutes without traffic (an uptime monitor pings `/api/health` every 5 minutes to keep it awake), the first request after a sleep can take about a minute, and there is no persistent disk. A restart or redeploy empties the local SQLite database (conversations, opt-out list, metrics); the app then re-reads the NDR feed from the TMS. Before messaging anyone it checks the shipment in the TMS, so customers who already opted out or already have a re-attempt booked are not contacted again (this check costs one TMS call per first contact, so re-checking a large backlog takes a while). A paid instance with a disk mounted at `/data` (`DB_PATH=/data/rescue.db`) removes this limit.
-- After a restart the first poll takes about 80 seconds, so the console fills in gradually.
+- After a restart the console fills in gradually while the feed is read again.

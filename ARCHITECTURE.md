@@ -33,10 +33,10 @@ flowchart LR
 ```
 
 ## 2. Flow
-1. **Ingest.** The poller walks `GET /v1/ndr?status=open` page by page (50 per page); the webhook is only a hint. `ndr_id` is unique, so duplicates are ignored. Each new NDR creates one conversation in state `new`.
+1. **Ingest.** At start and every 10 minutes the poller walks `GET /v1/ndr?status=open` page by page (50 per page, 40 calls for 2,000 NDRs); every minute in between it reads only the end of the feed (the feed is in id order, so new NDRs are there), which costs 1 or 2 calls; the webhook is only a hint. `ndr_id` is unique, so duplicates are ignored. Each new NDR creates one conversation in state `new`.
 2. **First contact.** A 5-second tick picks `new` conversations, oldest `attempted_at` first, and sends a template in the customer's language.
 3. **Conversation.** An inbound message goes to `engine.step(conv, text, ctx)`, which has no side effects of its own (the pincode check is injected): it returns the new state, the replies and at most one action. Rules parse the text (STOP, yes/no, date, slot, pincode, address, abuse, refund asks). If the rules cannot read the message and the optional LLM is enabled, `llm.classify` returns one validated intent (closed list, day 0-3, slot) that is fed into the same handlers; otherwise a clarifying question is asked.
-4. **Write-back.** The engine never calls the TMS. An action goes into the `tms_actions` outbox with `idempotency_key = sha256(awb|action|params)`. The worker sends it through the TMS client, which shares one token bucket with the poller. A partial unique index allows only one in-flight re-attempt per AWB.
+4. **Write-back.** The engine never calls the TMS. An action goes into the `tms_actions` outbox with `idempotency_key = sha256(awb|action|params)`. The worker sends it through the TMS client, which shares one call budget with the poller. A partial unique index allows only one in-flight re-attempt per AWB.
 5. **Oversight.** The console reads conversations from the API and gets live updates by SSE. Take over sets `owner='human'`; the bot then ignores customer messages until Release.
 6. **Timers.** No reply after `REMINDER_DELAY_MIN` gives exactly one reminder; after `HANDOFF_DELAY_MIN` more the conversation goes to ops and nothing more is sent.
 
@@ -67,7 +67,7 @@ flowchart LR
 - **Opt-out.** `send()` is the only way out and it checks `suppression` first. STOP triggers the TMS opt-out call and adds the hash. Detection is rule-based in four languages and runs before anything else.
 - **No promises.** Templates are fixed, and `guard()` replaces any reply that contains refund, discount, cashback or free-delivery wording.
 - **No duplicate bookings.** Idempotency key persisted first, the same key on every retry, one in-flight re-attempt per AWB, and the shipment state is read before a write.
-- **Rate limit.** One token bucket (30/min), `Retry-After` honoured, exponential backoff with jitter on 5xx.
+- **Rate limit.** At most 30 calls in any 60 seconds (sliding window), 10 of them kept for customers who are waiting; `Retry-After` honoured; a call made while a customer waits gives up after 3 to 4 seconds and the outbox finishes the job; 5xx is retried with exponential backoff and jitter.
 - **Prompt injection.** Customer text is never executed; it is parsed into a closed set of intents and validated values.
 
 ## 6. Failure modes
@@ -87,7 +87,7 @@ Real WhatsApp adapter, Postgres, measuring the LLM fallback against the live API
 - Security headers on every response: `nosniff`, `X-Frame-Options: DENY`, no referrer, and a Content-Security-Policy that only allows the app's own origin (inline scripts are still allowed because the pages use them; a known weakness).
 - Login throttle: 8 failed attempts per client IP in 15 minutes returns 429. The count is in memory, so it resets on restart.
 - Sessions expire after 24 hours on the server, not only in the cookie. The cookie is `Secure` when the proxy says the request was https.
-- `/api/health` caches its TMS check for 60 seconds so an uptime monitor does not use TMS rate-limit tokens.
+- `/api/health` caches its TMS check for 60 seconds and skips it when recent traffic already proved the TMS is up, so an uptime monitor does not use TMS rate-limit tokens.
 - SIGTERM/SIGINT stop the loops and close the database before exit, so a host redeploy does not cut a write in half.
 
 ## First-contact safety check (added 2026-12-22)

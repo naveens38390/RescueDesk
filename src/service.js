@@ -16,6 +16,7 @@ const RESCUE = new Set(['reattempt', 'address', 'payment_mode']);
 const TN_CITIES = new Set(['Chennai', 'Coimbatore']);
 const EN_CITIES = new Set(['Bengaluru', 'Hyderabad']);
 const DEFAULT_NEXT = { reattempt: 'resolved_reattempt', rto: 'resolved_rto', address: 'collecting_slot', payment_mode: 'collecting_slot' };
+const OPEN_STATES = ['new', 'contacted', 'collecting', 'collecting_slot', 'collecting_address', 'awaiting_confirm'];
 const DEAD_SHIPMENT = /^(RTO|DELIVERED|CANCELLED)/;
 
 export function createService({ cfg, db, tms, now = () => new Date(), llm = createLlm(cfg), brands = loadBrands(cfg.brandsFile) }) {
@@ -106,6 +107,9 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   // Conversations started through the test hooks use the tester's own TMS key. Keys live only in memory.
   const clients = new Map();
   const T = (conv) => clients.get(conv.id) || tms;
+  // How long a TMS call may take while a customer waits. Test hooks get longer: their caller reads the TMS right after.
+  const within = (conv, ms) => ({ budgetMs: clients.has(conv.id) ? 25000 : ms });
+  const limiters = new Map(); // one call budget per tester key, shared by all their conversations
 
   // ---------- ingest ----------
   const isStr = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -131,28 +135,51 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   }
 
   /** Walks every page of the open feed. The poller is the source of truth; webhooks are only a hint. */
-  let polling = null, lastPollOk = null;
+  let polling = null, lastPollOk = null, feedTotal = 0;
+  const PER_PAGE = 50;
   /** Never two polls at once: a full walk of a large feed can outlast the poll interval. */
-  function pollOnce() {
-    polling ||= walkFeed().then((r) => { lastPollOk = now().getTime(); return r; }).finally(() => { polling = null; });
+  const runPoll = (fn) => {
+    polling ||= fn().then((r) => { lastPollOk = now().getTime(); return r; }).finally(() => { polling = null; });
     return polling;
-  }
+  };
+  const pollOnce = () => runPoll(walkFeed);
+  /** Cheap check for new NDRs: the feed is in id order, so new ones are on the last page (1 or 2 calls, not 40). */
+  const pollLatest = () => runPoll(async () => {
+    let page = Math.max(1, Math.ceil(feedTotal / PER_PAGE)), added = 0;
+    for (let calls = 0; page && calls < 5; calls++) {
+      const res = await tms.listNdrPage(page, PER_PAGE, 'open');
+      if (Number.isFinite(res.total)) feedTotal = res.total;
+      for (const ev of res.data || []) if (tryIngest(ev)) added++;
+      const last = Math.max(1, Math.ceil(feedTotal / PER_PAGE));
+      page = calls === 0 && last !== page ? last : res.next_page > page ? res.next_page : null;
+    }
+    return { added, total: feedTotal };
+  });
+  const tryIngest = (ev) => {
+    try { return !!ingest(ev, 'poll'); } catch (e) { log('warn', 'ingest_failed', { ndr_id: str(ev?.ndr_id, 80), error: e.message }); return false; }
+  };
   async function walkFeed() {
     let page = 1, added = 0, seen = new Set(), complete = false;
     for (;;) {
-      const res = await tms.listNdrPage(page, 50, 'open');
-      for (const ev of res.data || []) {
-        seen.add(ev?.ndr_id);
-        try { if (ingest(ev, 'poll')) added++; } catch (e) { log('warn', 'ingest_failed', { ndr_id: str(ev?.ndr_id, 80), error: e.message }); }
-      }
+      const res = await tms.listNdrPage(page, PER_PAGE, 'open');
+      if (Number.isFinite(res.total)) feedTotal = res.total;
+      for (const ev of res.data || []) { seen.add(ev?.ndr_id); if (tryIngest(ev)) added++; }
       if (!res.next_page) { complete = true; break; }
       if (!(res.next_page > page)) break; // a page number that does not advance would loop forever
       page = res.next_page;
     }
     // NDRs that left the open feed (resolved elsewhere) are closed silently, only after a full walk.
     if (complete) {
-      const open = db.prepare(`SELECT c.id, c.ndr_id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE n.source != 'eval' AND c.state IN ('new','contacted','collecting_slot','collecting_address','awaiting_confirm')`).all();
-      for (const o of open) if (!seen.has(o.ndr_id)) { patch(o.id, { state: 'stale_closed', outcome: 'closed_in_tms', resolved_at: iso() }); }
+      const open = db.prepare(`SELECT c.id, c.ndr_id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE n.source != 'eval' AND c.state IN ('${OPEN_STATES.join("','")}')`).all();
+      // Pages shift when NDRs leave the feed during the walk, so "not seen" is only a hint: ask the TMS before closing.
+      for (const o of open.filter((x) => !seen.has(x.ndr_id)).slice(0, 50)) {
+        let s;
+        try { s = await tms.shipment(convRow(o.id).awb, { reserve: cfg.tmsWriteReserve ?? 10 }); } catch (e) { if (e.status !== 404) continue; s = { status: 'CANCELLED' }; }
+        if (!s.opted_out && !DEAD_SHIPMENT.test(String(s.status || '')) && !/^REATTEMPT_SCHEDULED/.test(String(s.status || ''))) continue;
+        await withLock(o.id, async () => {
+          if (OPEN_STATES.includes(convRow(o.id).state)) patch(o.id, { state: 'stale_closed', outcome: 'closed_in_tms', resolved_at: iso() });
+        });
+      }
     }
     return { added, total: seen.size };
   }
@@ -172,16 +199,17 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
    * survives a restart of this app: if the customer already opted out, or the NDR was already resolved or the
    * parcel is dead, we must not message them. If the TMS cannot be asked right now we wait (never contact "blind").
    * A 404 means the TMS does not know the AWB (e.g. demo chats), so we carry on.
+   * urgent: a person has the chat open, so use the customer part of the TMS budget. paid: a slot is already taken.
    */
-  async function firstContact(id, { eval: isEval = false } = {}) {
+  async function firstContact(id, { eval: isEval = false, urgent = false, paid = false } = {}) {
     const conv = convRow(id);
     if (!conv || conv.state !== 'new') return;
     if (!cfg.outboundEnabled) return; // stays 'new' and is contacted when sending is switched back on
     if (isSuppressed(conv.customer_phone)) { patch(id, { state: 'opted_out', outcome: 'opt_out' }); return; }
     const reserve = cfg.tmsWriteReserve ?? 10;
-    if (!isEval && !tms.canCheckShipment(reserve)) return; // no spare TMS tokens this tick; try again on the next one
+    if (!isEval && !urgent && !paid && !tms.canCheckShipment(reserve)) return; // no spare TMS budget; try again later
     try {
-      const s = await T(conv).shipment(conv.awb, { reserve: isEval ? 0 : reserve });
+      const s = await T(conv).shipment(conv.awb, isEval || urgent ? within(conv, 4000) : { reserve, paid });
       if (s.opted_out) { suppress(conv.customer_phone, 'tms_opted_out'); patch(id, { state: 'opted_out', outcome: 'opt_out' }); audit(db, 'system', 'tms_opted_out', 'conversation', id, {}); return; }
       const st = String(s.status || '');
       if (!isEval && (DEAD_SHIPMENT.test(st) || /^REATTEMPT_SCHEDULED/.test(st))) { patch(id, { state: 'stale_closed', outcome: 'already_resolved', resolved_at: iso() }); return; }
@@ -229,7 +257,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   const latencies = []; // reply time per customer message, ms (NFR-02)
   const pincodeFor = (conv) => async (pin) => {
     try {
-      const r = await T(conv).pincode(pin);
+      const r = await T(conv).pincode(pin, within(conv, 3000));
       if (!r.valid) return { ok: false, reason: 'invalid' };
       return r.serviceable ? { ok: true } : { ok: false, reason: 'unserviceable' };
     } catch { return { ok: true, unchecked: true }; } // TMS rejects at write time anyway; do not block the chat
@@ -238,7 +266,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   function onCustomerMessage(id, text) {
     const started = Date.now();
     return withLock(id, async () => {
-      const conv = convRow(id);
+      let conv = convRow(id);
       if (!conv) throw new Error('NOT_FOUND');
       addMsg(id, 'in', 'customer', text);
       patch(id, { last_customer_at: iso() });
@@ -247,8 +275,16 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
       if (conv.owner === 'human') { patch(id, { needs_attention: 1 }); return; }
       if (TERMINAL.has(conv.state) && conv.state !== 'handed_to_ops') return; // never message again
       if (conv.state === 'handed_to_ops') { patch(id, { needs_attention: 1 }); return; }
-      if (conv.state === 'new') { await firstContact(id); const c2 = convRow(id); if (c2.state === 'opted_out') return; }
+      if (conv.state === 'new') {
+        await firstContact(id, { urgent: true });
+        conv = convRow(id);
+        if (TERMINAL.has(conv.state)) return;
+        // The customer wrote first and the opener could not go out: answer them, and never send the opener afterwards.
+        if (conv.state === 'new') { patch(id, { state: 'contacted', first_contact_at: iso(), cost_channel: cfg.costChannel, language: p.lang || openingLanguage(conv) }); conv = convRow(id); }
+      }
       if (isSuppressed(conv.customer_phone)) return;
+      // "Yes, yes" while a confirmed change is still on its way to the TMS
+      if (conv.state === 'executing' && p.yes && !p.no && p.day === null && !p.slot) { say(conv, 'queued'); return; }
       if (/^resolved_/.test(conv.state)) { patch(id, { needs_attention: 1 }); return; }
 
       const r = await step(conv, text, { now: now(), maxMisses: cfg.maxMisses, checkPincode: pincodeFor(conv), llm, allowed: brands.forBrand(conv.brand).allowedActions, clampLang: (l) => brands.clampLang(conv.brand, l) });
@@ -271,7 +307,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   async function runNewAction(conv, action, r) {
     if (action.type !== 'opt_out') {
       try {
-        const s = await T(conv).shipment(conv.awb);
+        const s = await T(conv).shipment(conv.awb, within(conv, 3000));
         const nx = s.next_attempt;
         if (action.type === 'reattempt' && /^REATTEMPT_SCHEDULED/.test(String(s.status || '')) && nx && (nx.date !== action.params.date || nx.slot !== action.params.slot)) {
           // FR-33: the TMS already holds a different re-attempt for this parcel; do not overwrite it blindly
@@ -318,7 +354,7 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     const claim = db.prepare("UPDATE tms_actions SET status='sending', attempts=attempts+1 WHERE id=? AND status IN ('pending','retry')").run(row.id);
     if (!claim.changes) return false;
     try {
-      const res = await T(conv).write(row.action, row.awb, JSON.parse(row.params), row.idempotency_key);
+      const res = await T(conv).write(row.action, row.awb, JSON.parse(row.params), row.idempotency_key, within(conv, row.__queuedMsg ? 20000 : 4000));
       db.prepare("UPDATE tms_actions SET status='done', response=?, done_at=?, error=NULL WHERE id=?").run(JSON.stringify(res), iso(), row.id);
       const meta = pending.get(row.id); pending.delete(row.id);
       const upd = { needs_attention: 0 };
@@ -335,8 +371,8 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
       const transient = !(e instanceof TmsError) || e.status === 0 || e.status === 429 || e.status >= 500;
       const done = db.prepare('SELECT attempts FROM tms_actions WHERE id=?').get(row.id).attempts;
       if (transient && done < cfg.maxWriteAttempts) {
-        // every minute until the desk is alerted, then 2, 4, 8 minutes and every 15
-        const wait = Math.min(60000 * 2 ** Math.max(0, done - cfg.alertAfterFailures - 1), 15 * 60000);
+        // after 10 seconds, then every minute until the desk is alerted, then 2, 4, 8 minutes and every 15
+        const wait = done === 1 ? 10000 : Math.min(60000 * 2 ** Math.max(0, done - cfg.alertAfterFailures - 1), 15 * 60000);
         db.prepare("UPDATE tms_actions SET status='retry', error=?, next_at=? WHERE id=?")
           .run(String(e.message), new Date(now().getTime() + wait).toISOString(), row.id);
         if (!row.__queuedMsg && row.action !== 'opt_out') say(conv, 'queued');
@@ -370,19 +406,33 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   // ---------- timers ----------
   const deferred = new Map(); // conversation id -> time before which first contact is not retried
   const failedChecks = new Map(); // conversation id -> consecutive failed pre-contact checks
-  let ticking = null;
+  let ticking = null, contacting = null;
+  /** First messages wait for the TMS budget, so they run beside the timers and retries instead of holding them up. */
   function tick() {
+    contacting ||= runContacts().finally(() => { contacting = null; });
     ticking ||= runTick().finally(() => { ticking = null; });
-    return ticking;
+    return Promise.all([contacting, ticking]);
+  }
+  /** Oldest NDR first. Takes a TMS slot, then picks who gets it, so nobody's chat is locked while waiting. */
+  async function runContacts() {
+    if (!cfg.outboundEnabled) return;
+    const t = now().getTime();
+    for (const [id, until] of deferred) if (until <= t) deferred.delete(id);
+    const queue = db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state='new' AND n.source != 'eval' ORDER BY n.attempted_at ASC LIMIT ?`)
+      .all(25 + deferred.size).map((r) => r.id).filter((id) => !deferred.has(id)).slice(0, 25);
+    // a customer may write first, or open the chat, while we wait for a slot
+    const next = () => { while (queue.length && convRow(queue[0])?.state !== 'new') queue.shift(); return queue[0]; };
+    while (cfg.outboundEnabled && next()) {
+      await tms.waitForSlot(cfg.tmsWriteReserve ?? 10);
+      if (!next()) return;
+      const id = queue.shift();
+      await withLock(id, () => firstContact(id, { paid: true }));
+    }
   }
   async function runTick() {
     const t = now().getTime();
     const ago = (col, min) => new Date(t - min * 60000).toISOString();
-    // 1. first contact, oldest NDR first
-    for (const [id, until] of deferred) if (until <= t) deferred.delete(id);
-    const due = db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state='new' ORDER BY n.attempted_at ASC LIMIT ?`).all(25 + deferred.size);
-    for (const r of due.filter((x) => !deferred.has(x.id)).slice(0, 25)) await withLock(r.id, () => firstContact(r.id));
-    // 2. one reminder for silent customers
+    // 1. one reminder for silent customers
     if (cfg.outboundEnabled) for (const r of db.prepare(`SELECT id FROM conversations WHERE owner='bot' AND state IN ('contacted') AND last_customer_at IS NULL
         AND reminders_sent=0 AND first_contact_at<=?`).all(ago('', cfg.reminderMin))) {
       const c = convRow(r.id);
@@ -390,12 +440,12 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
       if (isSuppressed(c.customer_phone)) { patch(c.id, { state: 'opted_out', outcome: 'opt_out' }); continue; }
       if (say(c, 'reminder', { name: (c.customer_name || '').split(' ')[0], brand: c.brand, item: c.item })) patch(c.id, { reminders_sent: 1 });
     }
-    // 3. hand over to ops after the reminder; nothing more is sent
+    // 2. hand over to ops after the reminder; nothing more is sent
     for (const r of db.prepare(`SELECT id FROM conversations WHERE owner='bot' AND state='contacted' AND last_customer_at IS NULL
         AND reminders_sent=1 AND last_bot_at<=?`).all(ago('', cfg.handoffMin))) {
       patch(r.id, { state: 'handed_to_ops', outcome: 'no_reply', needs_attention: 1, resolved_at: iso() });
     }
-    // 4. outbox retries
+    // 3. outbox retries
     if (cfg.writesEnabled) for (const row of db.prepare(`SELECT * FROM tms_actions WHERE status IN ('retry','pending') AND next_at<=? ORDER BY id LIMIT 10`).all(iso())) {
       row.__queuedMsg = true;
       await executeRow(row);
@@ -421,6 +471,20 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     patch(id, { owner: 'bot', owner_user: null, ...(close ? { state: 'closed_by_agent', resolved_at: iso() } : {}) });
     audit(db, user, close ? 'close' : 'release', 'conversation', id);
   });
+
+  /** Opens a chat for a visitor. Returns null if there is no waiting NDR, or throws BUSY if the TMS cannot be asked now. */
+  async function startDemo(reason) {
+    for (let i = 0; i < 4; i++) {
+      const row = db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state='new' AND n.source IN ('poll','webhook','demo')
+        ${reason ? 'AND n.reason_code=?' : ''} ORDER BY n.attempted_at DESC LIMIT 1`).get(...(reason ? [reason] : []));
+      if (!row) return null;
+      await withLock(row.id, () => firstContact(row.id, { urgent: true }));
+      const state = convRow(row.id).state;
+      if (state === 'contacted') return row.id;
+      if (state === 'new') throw new Error('BUSY');
+    }
+    return null;
+  }
 
   /** The desk presses Retry on a failed write. Same idempotency key, so it is safe. */
   async function retryAction(actionId, user) {
@@ -515,13 +579,17 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
   // ---------- test hooks (POST /api/eval/...) ----------
   /** Starts a conversation for one shipment, reading its NDR from the TMS with the caller's own key. */
   async function startEval({ awb, apiKey }) {
-    const client = new TmsClient({ ...cfg, tmsKey: apiKey }, new Limiter(cfg.tmsRate));
-    const res = await client.call('GET', '/v1/ndr?awb=' + encodeURIComponent(awb) + '&per_page=1');
+    const tag = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 6);
+    if (!limiters.has(tag)) {
+      if (limiters.size >= 200) limiters.delete(limiters.keys().next().value);
+      limiters.set(tag, apiKey === cfg.tmsKey ? tms.limiter : new Limiter(cfg.tmsRate));
+    }
+    const client = new TmsClient({ ...cfg, tmsKey: apiKey }, limiters.get(tag));
+    const res = await client.call('GET', '/v1/ndr?awb=' + encodeURIComponent(awb) + '&per_page=1', undefined, { budgetMs: 25000 });
     const ev0 = res?.data?.find((e) => e.awb === awb) || res?.data?.[0];
     if (!ev0) throw new TmsError(404, 'NOT_FOUND', 'no NDR for that AWB');
     // Namespace the phone per tenant key so a STOP in one test never suppresses another tester's customer,
     // and make the NDR id unique so the same AWB can be started again.
-    const tag = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 6);
     const ev = { ...ev0, ndr_id: db.prepare('SELECT 1 FROM ndr_events WHERE ndr_id=?').get(ev0.ndr_id) ? ev0.ndr_id + '~' + crypto.randomBytes(3).toString('hex') : ev0.ndr_id,
       customer: { ...ev0.customer, phone: String(ev0.customer?.phone || '') + '~' + tag } };
     const id = ingest(ev, 'eval');
@@ -541,5 +609,5 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
     return outAfter(id, last);
   }
 
-  return { getSettings, updateSettings, retryAction, status, validEvent, startEval, evalMessage, bus, db, cfg, tms, now, convRow, ingest, pollOnce, firstContact, onCustomerMessage, tick, takeover, agentReply, release, metrics, isSuppressed, TERMINAL };
+  return { startDemo, pollLatest, getSettings, updateSettings, retryAction, status, validEvent, startEval, evalMessage, bus, db, cfg, tms, now, convRow, ingest, pollOnce, firstContact, onCustomerMessage, tick, takeover, agentReply, release, metrics, isSuppressed, TERMINAL };
 }
