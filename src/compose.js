@@ -226,6 +226,12 @@ const T = {
     hi: (v) => `क्षमा करें, इस शिपमेंट में अब यहाँ बदलाव नहीं हो सकता। हमारी टीम जाँच कर संपर्क करेगी। आप ${v.ops} से भी बात कर सकते हैं।`,
     ta: (v) => `மன்னிக்கவும், இந்த ஷிப்மென்டை இனி இங்கே மாற்ற முடியாது. எங்கள் குழு சரிபார்த்து தொடர்பு கொள்ளும். நீங்கள் ${v.ops} ஐயும் தொடர்பு கொள்ளலாம்.`,
   },
+  not_offered: {
+    en: (v) => `Thank you. I can't change that here for this order, so I've passed it to our team and they will contact you. You can also reach ${v.ops}.`,
+    hinglish: (v) => `Shukriya. Is order ke liye main yeh yahan nahi badal sakta, isliye maine hamari team ko de diya hai, woh aapse sampark karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,
+    hi: (v) => `धन्यवाद। इस ऑर्डर के लिए मैं यह यहाँ नहीं बदल सकता, इसलिए मैंने इसे हमारी टीम को दे दिया है, वे आपसे संपर्क करेंगे। आप ${v.ops} पर भी बात कर सकते हैं।`,
+    ta: (v) => `நன்றி. இந்த ஆர்டருக்கு இதை இங்கே மாற்ற முடியாது, அதனால் எங்கள் குழுவிடம் ஒப்படைத்துள்ளேன், அவர்கள் உங்களைத் தொடர்புகொள்வார்கள். நீங்கள் ${v.ops} ஐயும் தொடர்புகொள்ளலாம்.`,
+  },
   queued: {
     en: () => 'Thank you. We are confirming this with our system and will update you here shortly.',
     hinglish: () => 'Shukriya. Hum system mein ise confirm kar rahe hain aur jaldi aapko yahin update denge.',
@@ -255,6 +261,8 @@ const FALLBACK = {
   hi: 'हमारी टीम जल्द ही आपको विवरण की पुष्टि करेगी।',
   ta: 'எங்கள் குழு விரைவில் விவரங்களை உறுதிப்படுத்தும்.',
 };
+/** True if a text promises money off, a refund or free delivery. Used for desk replies too. */
+export const isForbidden = (text) => FORBIDDEN.test(String(text));
 export const guard = (text, lang, safe = false) => (!safe && FORBIDDEN.test(text) ? FALLBACK[lang] || FALLBACK.en : text);
 
 /** Render a reply key into {text, chips}. */

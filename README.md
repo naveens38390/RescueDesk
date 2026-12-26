@@ -4,7 +4,7 @@ RescueDesk contacts customers right after a failed cash-on-delivery attempt, in 
 
 - **Live link:** _TBD (add after deploy)_
 - **Console:** `/console.html`  **Customer chat:** `/chat.html`
-- **Docs:** the architecture is in [`ARCHITECTURE.md`](ARCHITECTURE.md). The longer planning documents are kept locally and are not part of this repository.
+- **Docs:** the architecture is in [`ARCHITECTURE.md`](ARCHITECTURE.md). The discovery note is [`docs/discovery.md`](docs/discovery.md); the longer planning documents are kept locally and are not part of this repository.
 
 ## What I built, in 3 lines
 1. A poller and webhook ingest NDRs from the TMS, one conversation per NDR, and the first message goes out within 30 minutes.
@@ -26,7 +26,7 @@ copy .env.example .env      # then edit
 npm run mock                # optional: local fake TMS on :4010 (set TMS_BASE_URL=http://localhost:4010)
 npm start                   # http://localhost:3000
 ```
-Open `http://localhost:3000/console.html`, log in, then click **New NDR** to create a demo conversation, and chat as the customer in the window that opens.
+Open `http://localhost:3000/console.html`, log in, then click **New demo chat** to create a demo conversation, and chat as the customer in the window that opens.
 
 Use the real sandbox: create a key with
 ```powershell
@@ -42,12 +42,15 @@ and put it in `.env` as `TMS_API_KEY` with `TMS_BASE_URL=https://d2fx6o52qv8n2b.
 | `npm test` | Unit and integration tests (`node --test`) |
 | `npm run eval` | Replays the 300 gold conversations through the engine against the mock TMS and prints accuracy |
 
+Also: `npm run coverage` (line coverage of `src/`) and `npm run load-test` (5,000 conversations against the mock TMS).
+
 ## Test logins
 Demo-only accounts, created on first start.
 | Role | Email | Password |
 |---|---|---|
 | Agent | `agent@example.test` | `agent123` |
 | Lead | `lead@example.test` | `lead123` |
+| Admin | `admin@example.test` | set by `ADMIN_PASSWORD`; no account without it |
 
 ## Feature status
 Updated at the end of each build step. See the table at the bottom for the latest measured numbers.
@@ -72,7 +75,9 @@ Updated at the end of each build step. See the table at the bottom for the lates
 | Eval on the 300 gold conversations | See "Latest results" |
 
 ## Latest results
-- `npm test`: 92 tests, 92 pass (parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps).
+- Line coverage of `src/`: 96% (`npm run coverage`).
+- Load test (5,000 conversations, mock TMS, this laptop): none lost, no duplicate writes, reply time p95 0.83 s with 50 customers writing at once. The real TMS limit caps first contact near 20 a minute.
+- `npm test`: 123 tests, 123 pass (opt-out in every state, crash recovery, roles, input limits, retention and log masking, parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps, test hooks, brand config).
 - `npm run eval`: 300/300 gold conversations pass against the mock TMS (en 94/94, hinglish 88/88, hi 69/69, ta 49/49).
 - **Caution:** I read the gold phrasings while writing the rules, so 100% is optimistic for real customers. The tests also use phrasings that are not in the gold set, but that is a small sample. Treat the gold score as a regression suite, not a forecast.
 - Verified once against the **real sandbox**: a chat re-attempt for "kal shaam" produced `REATTEMPT_SCHEDULED` for the next day, evening, on the TMS shipment.
@@ -85,11 +90,40 @@ Updated at the end of each build step. See the table at the bottom for the lates
 - Re-attempts are only today to +3 days, never Sunday; slots morning, afternoon, evening.
 - Every TMS write carries an `Idempotency-Key`, written to the DB before the call.
 
+## Security, durability and operations
+- **Accounts:** agent (view, take over, reply, retry), lead (also CSV export, take a chat from a colleague), admin (also settings and the kill switches for writes and messages). The admin account exists only if `ADMIN_PASSWORD` (10+ characters) is set, so the public test logins cannot switch the service off.
+- **HTTP:** salted password hashes, hashed session tokens, logout, login throttle, per-client rate limits, 64 KB body limit, cross-site request refusal, security headers, HSTS behind https.
+- **Durability:** a write interrupted by a crash is resent with the same idempotency key; retries back off and go to the desk after `MAX_WRITE_ATTEMPTS`; a malformed feed event is skipped; polls and timer runs never overlap; optional daily database copy (`BACKUP_DIR`).
+- **Privacy:** JSON logs with phones, emails and pincodes masked; personal data removed `RETENTION_DAYS` (90) after resolution, while the hashed opt-out list is kept.
+- **Monitoring:** `GET /api/console/status` drives the console's alert banner (failed or old queued writes, poll lag, missed first-contact target, switches off, backlog).
+
 ## Language review
 `LANGUAGE-REVIEW.md` lists every customer message in Hindi and Tamil (34 each) with a native-speaker checklist, plus a word-list gap table for what the bot understands. It is generated from the code: `node scripts/make-review-checklist.js` (add `hinglish` or `en` as arguments for those languages). Wording is not approved for real customers until a reviewer signs it.
 
 ## LLM fallback (optional)
 Set `LLM_ENABLED=true`, `LLM_API_KEY`, `LLM_MODEL` (and `LLM_BASE_URL` if not the default Anthropic endpoint). It is called **only after** the rules fail to understand a message, never for STOP, abuse, yes/no, dates or slots. It returns one intent from a closed list; invalid output, a timeout or an error all fall back to the clarifying question. It cannot write to the TMS or send anything: the intent feeds the same confirm-then-write handlers. Each call adds `COST_PER_LLM_CALL` to that conversation's cost, and the console marks such messages `(llm)`.
+
+## Contest test hooks
+Set `EVAL_HOOKS_ENABLED=true` on the deployment (they return 404 otherwise).
+- `POST /api/eval/conversations` with `{"awb","tms_api_key"}`: reads that shipment's NDR from the TMS with the caller's key and starts the conversation. Returns `{"conversation_id","messages":[{"text"}]}` (the opening message).
+- `POST /api/eval/conversations/{id}/messages` with `{"text"}`: delivers one customer message and returns `{"messages":[{"text"}]}` after the agent has finished acting, including any TMS write (retried with the same Idempotency-Key if a response is lost).
+The tester's key is kept in memory only, never stored. Phones are namespaced per key, so a STOP in one tester's run never silences another tester's customer. These conversations also appear in the console.
+
+## Per-brand config
+`config/brands.json` sets, per brand, the tone (friendly or formal: formal addresses the customer as Sir/Madam), the allowed actions (a disallowed action is never offered; the case goes to the desk; opt-out can never be disabled) and the allowed languages. The shipped file only sets tone, so nothing is restricted by default. A bad value stops the server at start-up.
+
+## Where each contest requirement lives
+| Item | Where |
+|---|---|
+| M1 discovery note | `docs/discovery.md` |
+| M2 TMS client | `src/tms.js` (retries, backoff, rate limit, pagination, idempotency key) |
+| M3 conversation agent | `src/nlu.js`, `src/engine.js`, `src/compose.js`, `src/service.js` |
+| M4 write-back and timeline | outbox in `src/service.js`; the console's "Shipment timeline" panel |
+| M5 ops console | `web/console.html`, `/api/console/*`, `/api/metrics` |
+| M6 safety | output guard in `src/compose.js`, `maskForLlm` in `src/nlu.js`, suppression list |
+| G1 eval and cost | `npm run eval`; cost per rescue on the dashboard |
+| G2 brand config | `config/brands.json`, `src/brands.js` |
+| Bonus | pincode check before address writes; Hindi and Tamil script replies |
 
 ## Docs vs code
 The planning documents (kept outside this repository) were written before the build and assumed TypeScript, Fastify and Postgres. The code uses plain Node and SQLite instead (see the trade-offs in `ARCHITECTURE.md`). Where they differ, the code and `ARCHITECTURE.md` are right.
@@ -111,6 +145,7 @@ I used **Claude Code (Anthropic, Claude Sonnet 5.5)** as my coding assistant for
 | 2026-12-22 | Claude Code | Added the optional LLM fallback (`src/llm.js`), off by default | Tested only with a fake provider, including a test that the request body contains no name, phone, address or pincode. **Never run against the live API** |
 | 2026-12-22 | Claude Code | Hardening: security headers, login throttling, session expiry, Secure cookie, cached health check, graceful shutdown | New automated tests in `test/hardening.test.js` |
 | 2026-12-22 | Claude Code | Walked me through Render deployment | I created the GitHub repo, pushed the commits and deployed it myself |
+| 2026-12-23 | Claude Code (Claude Sonnet 5.6) | Audited the planning documents against the code; fixed the gaps (opt-out in every state, crash recovery, roles, rate limits, privacy retention, alerts, console and chat improvements) | 123 automated tests, the 300-conversation eval, a 5,000-conversation load test, and a browser check against the mock TMS. The Docker image was not built locally |
 
 What I did myself: chose the contest problem scope, created the repository and pushed every commit, set up and ran the Render deployment, and decided to defer git and hosting until the code was done. The AI did not hold or see my GitHub or Render credentials. The sandbox TMS key is only set as an environment variable on the host, never in the repository.
 
@@ -119,7 +154,8 @@ What I did myself: chose the contest problem scope, created the repository and p
 - A reply that arrives after the server restarts while a write is queued is still sent, but the friendly success message uses a default text.
 - The LLM fallback has only been tested against a fake provider, never the live API.
 - Intent rules are tuned on the gold set; free-form phrasing outside it falls back to a clarifying question and then to the desk.
-- Web chat only; no live WhatsApp.
+- Web chat only; no live WhatsApp. No outbound voice call (it needs a paid telephony service).
+- Rate limits and login throttles are held in memory, so they reset on restart and assume a single instance.
 - Language detection is word-list based. Unusual phrasing falls back to a clarifying question and then to the desk.
 - The real TMS response shapes were taken from its docs page; fields not documented are read defensively.
 - **Hosting is on a free tier.** The service sleeps after about 15 minutes without traffic (an uptime monitor pings `/api/health` every 5 minutes to keep it awake), the first request after a sleep can take about a minute, and there is no persistent disk. A restart or redeploy empties the local SQLite database (conversations, opt-out list, metrics); the app then re-reads the NDR feed from the TMS. Before messaging anyone it checks the shipment in the TMS, so customers who already opted out or already have a re-attempt booked are not contacted again (this check costs one TMS call per first contact, so re-checking a large backlog takes a while). A paid instance with a disk mounted at `/data` (`DB_PATH=/data/rescue.db`) removes this limit.

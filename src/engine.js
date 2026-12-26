@@ -15,13 +15,17 @@ const R = (key, vars = {}) => ({ key, vars });
 export async function step(conv, text, ctx) {
   const p = parse(text);
   if (p.day === null && p.weekday !== null) p.day = (p.weekday - istWeekday(ctx.now) + 7) % 7; // "Thursday" -> offset from today
-  const lang = conv.lang_locked ? conv.language : p.lang || conv.language || 'en';
+  const rawLang = conv.lang_locked ? conv.language : p.lang || conv.language || 'en';
+  const lang = ctx.clampLang ? ctx.clampLang(rawLang) : rawLang; // brand may restrict languages (G2)
   const slots = structuredClone(conv.slots || {});
   const out = {
     language: lang, lockLang: !conv.lang_locked && !!p.lang, state: conv.state, slots,
     replies: [], action: null, intent: 'unclear', missDelta: 0, outcome: null, attention: false,
   };
   const say = (key, vars) => out.replies.push(R(key, vars));
+  // G2: actions this brand does not allow are never offered; the case goes to the desk instead.
+  const blocked = (type) => !!ctx.allowed && !ctx.allowed.includes(type);
+  const notOffered = () => { out.intent = 'not_offered'; out.state = 'handed_to_ops'; out.outcome = 'not_offered_for_brand'; out.attention = true; say('not_offered'); return out; };
   const view = (day, slot) => ({ day, slot: slotName(lang, slot) });
 
   // 1. Safety first: abuse, then STOP, then promises.
@@ -53,15 +57,24 @@ export async function step(conv, text, ctx) {
 
   // 3. Content intents
   if (p.refusal && !p.offTopic) {
+    if (blocked('rto')) return notOffered();
     out.intent = 'refuse'; slots.pending = 'rto'; slots.rtoReason = /order/i.test(text) || /ऑर्डर|ஆர்டர்/.test(text) ? 'not_ordered' : 'customer_refused';
     out.state = 'awaiting_confirm'; say('confirm_rto'); return out;
   }
   if (p.prepaid && (conv.reason_code === 'COD_NOT_READY' || !p.offTopic) && p.day === null && !p.slot) {
+    if (blocked('payment_mode')) return notOffered();
     out.intent = 'prepaid'; slots.pending = 'prepaid'; out.state = 'awaiting_confirm'; say('confirm_prepaid'); return out;
   }
   const addrState = slots.address || conv.reason_code === 'ADDRESS_ISSUE' || conv.state === 'collecting_address';
+  if ((p.address || (p.pin && addrState && p.day === null && !p.slot)) && blocked('address')) return notOffered();
+  if (!p.offTopic && (p.day !== null || p.slot) && blocked('reattempt')) return notOffered();
   if (p.address || (p.pin && addrState && p.day === null && !p.slot)) return handleAddress(p, out, slots, conv, ctx, lang, say);
   if (!p.offTopic && (p.day !== null || p.slot)) return handleSlot(p, out, slots, ctx, lang, say, view);
+
+  // The customer only told us what happened ("I was not home yesterday"): ask which day they want.
+  if (p.pastOnly && !p.offTopic && !p.yes) {
+    out.intent = 'past_statement'; out.state = 'collecting_slot'; say('ask_slot'); return out;
+  }
 
   // 4. Bare yes with nothing pending: move the flow forward by reason.
   if (p.yes && !p.offTopic) {
@@ -135,6 +148,8 @@ async function handleAddress(p, out, slots, conv, ctx, lang, say) {
 
 function confirm(out, slots, conv, ctx, lang, say, view) {
   const pending = slots.pending; delete slots.pending;
+  const need = { reattempt: 'reattempt', address: 'address', prepaid: 'payment_mode', rto: 'rto' }[pending]; // backstop: never emit a blocked action
+  if (need && ctx.allowed && !ctx.allowed.includes(need)) { out.intent = 'not_offered'; out.state = 'handed_to_ops'; out.outcome = 'not_offered_for_brand'; out.attention = true; say('not_offered'); return out; }
   out.intent = 'confirm_yes';
   if (pending === 'reattempt') {
     out.action = { type: 'reattempt', params: { date: slots.date, slot: slots.slot, note: 'Customer confirmed via RescueDesk chat' },

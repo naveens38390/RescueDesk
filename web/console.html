@@ -1,85 +1,125 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RescueDesk console</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;color:#1d2b25;background:#f4f6f5;height:100vh;display:flex;flex-direction:column}
-header{background:#12372a;color:#fff;padding:8px 16px;display:flex;gap:16px;align-items:center}header h1{font-size:18px;margin:0;flex:1}
-button{cursor:pointer;border:1px solid #12372a;background:#fff;color:#12372a;border-radius:6px;padding:6px 10px;font-size:13px}button.p{background:#12372a;color:#fff}button:disabled{opacity:.4;cursor:default}
-#tiles{display:flex;gap:8px;padding:8px 16px;flex-wrap:wrap}.tile{background:#fff;border:1px solid #dde5e0;border-radius:8px;padding:6px 12px;min-width:104px}.tile b{display:block;font-size:20px}.tile span{font-size:11px;color:#5b6b63}.tile.bad b{color:#b00020}
-main{flex:1;display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr) minmax(200px,280px);gap:8px;padding:0 16px 16px;min-height:0;min-width:0}
-section{min-width:0}
-body{overflow-x:hidden}
+*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;color:#1d2b25;background:#f4f6f5;height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
+header{background:#12372a;color:#fff;padding:8px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}header h1{font-size:18px;margin:0;flex:1}
+button,a.btn{cursor:pointer;border:1px solid #12372a;background:#fff;color:#12372a;border-radius:6px;padding:6px 10px;font:13px inherit;text-decoration:none}button.p{background:#12372a;color:#fff}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid #f5a623;outline-offset:1px}
+#tiles{display:flex;gap:8px;padding:8px 16px;flex-wrap:wrap}.tile{background:#fff;border:1px solid #dde5e0;border-radius:8px;padding:6px 12px;min-width:104px}.tile b{display:block;font-size:20px}.tile span{font-size:11px;color:#4b5b53}.tile.bad b{color:#b00020}
+details{padding:0 16px 6px;font-size:13px}
+main{flex:1;display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr) minmax(220px,300px);gap:8px;padding:0 16px 16px;min-height:0;min-width:0}
+section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0}
 @media (max-width:1000px){body{height:auto;min-height:100vh}main{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(320px,auto)}#list{max-height:340px}#log{min-height:260px}}
-section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;flex-direction:column;min-height:0}
-.filters{padding:8px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #eee}select{padding:4px;font-size:12px}
-#list{overflow:auto;flex:1}.row{padding:8px 10px;border-bottom:1px solid #f0f0f0;cursor:pointer}.row:hover,.row.sel{background:#eaf5ef}
-.row b{font-size:13px}.row small{display:block;color:#5b6b63;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chip{display:inline-block;font-size:10px;padding:1px 6px;border-radius:10px;background:#e8eeeb;margin-left:4px}.chip.warn{background:#ffe1e1;color:#a00}.chip.human{background:#fff0c2}.chip.ok{background:#d6f5df}
+.filters{padding:8px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #eee;font-size:12px}select,input[type=date]{padding:4px;font-size:12px}
+#list{overflow:auto;flex:1}.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eee;border-radius:0;padding:8px 10px;color:inherit}.row:hover,.row.sel{background:#eaf5ef}
+.row b{font-size:13px}.row small{display:block;color:#4b5b63;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-block;font-size:10px;padding:1px 6px;border-radius:10px;background:#e8eeeb;margin-left:4px}.chip.warn{background:#ffe1e1;color:#900}.chip.human{background:#fff0c2}.chip.ok{background:#d6f5df}
 #log{overflow:auto;flex:1;padding:10px;display:flex;flex-direction:column;gap:6px;background:#efeae2}
-.m{max-width:75%;padding:6px 9px;border-radius:8px;white-space:pre-wrap;font-size:14px;box-shadow:0 1px 1px #0002}.in{align-self:flex-start;background:#fff}.out{align-self:flex-end;background:#d9fdd3}
-.m small{display:block;color:#667;font-size:10px}
-#compose{display:flex;gap:6px;padding:8px;border-top:1px solid #eee}#compose input{flex:1;padding:8px}
-#side{padding:10px;overflow:auto;font-size:13px}#side h3{margin:10px 0 4px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:12px}td,th{border-bottom:1px solid #eee;text-align:left;padding:3px}
-#login{margin:80px auto;max-width:320px;background:#fff;padding:20px;border-radius:10px;border:1px solid #dde5e0}#login input{width:100%;padding:8px;margin:6px 0}
-#banner{background:#fff3cd;padding:6px 16px;font-size:13px;display:none}
+.m{max-width:75%;padding:6px 9px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;box-shadow:0 1px 1px #0002;flex-shrink:0}.in{align-self:flex-start;background:#fff}.out{align-self:flex-end;background:#d9fdd3}
+.m small{display:block;color:#556;font-size:10px}
+#compose{display:flex;gap:6px;padding:8px;border-top:1px solid #eee;flex-wrap:wrap}#compose input{flex:1;min-width:140px;padding:8px}
+#side{padding:10px;overflow:auto;font-size:13px}#side h3{margin:10px 0 4px;font-size:13px}#side pre{white-space:pre-wrap;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{border-bottom:1px solid #eee;text-align:left;padding:3px}
+#login{margin:80px auto;width:min(320px,92vw);background:#fff;padding:20px;border-radius:10px;border:1px solid #dde5e0}#login input{width:100%;padding:8px;margin:6px 0}
+#banner div{background:#fff3cd;padding:5px 16px;font-size:13px;border-bottom:1px solid #f0e0a0}#banner div.high{background:#ffe1e1}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d2b25;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;display:none;max-width:90vw}
+.tl{max-height:260px;overflow:auto;border-left:2px solid #dde5e0;padding-left:8px}.tlr{margin:4px 0;font-size:12px}.tlr small{display:block;color:#556}.tlr.tms span{color:#064}.tlr.state span{font-weight:600}.tlr.desk span{color:#850}
+dialog{border:1px solid #dde5e0;border-radius:10px;width:min(360px,92vw)}dialog label{display:block;margin:8px 0;font-size:13px}dialog input[type=text],dialog input[type=number]{width:100%;padding:6px}
 </style></head><body>
-<div id="login" style="display:none"><h2>RescueDesk console</h2><input id="em" placeholder="email" value="agent@example.test"><input id="pw" type="password" placeholder="password" value="agent123"><button class="p" id="lb">Sign in</button><p id="le" style="color:#a00"></p></div>
+<form id="login" style="display:none"><h2>RescueDesk console</h2>
+<input id="em" type="email" aria-label="email" autocomplete="username" value="agent@example.test"><input id="pw" type="password" aria-label="password" autocomplete="current-password" value="agent123"><button class="p">Sign in</button><p id="le" role="alert" style="color:#a00"></p></form>
 <div id="app" style="display:none;flex-direction:column;flex:1;min-height:0">
-<header><h1>RescueDesk · NDR desk</h1><span id="who"></span><button id="poll">Poll TMS now</button><button id="demo">New demo chat</button></header>
-<div id="banner"></div><div id="tiles"></div><details style="padding:0 16px 6px;font-size:13px"><summary>Breakdown by brand and language</summary><div id="splits" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px"></div></details>
-<main><section><div class="filters">
-<select id="fs"><option value="">all states</option><option>new</option><option>contacted</option><option>awaiting_confirm</option><option>collecting_slot</option><option>collecting_address</option><option>resolved_reattempt</option><option>resolved_rto</option><option>opted_out</option><option>closed_abusive</option><option>handed_to_ops</option></select>
-<select id="fr"><option value="">all reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
-<select id="fl"><option value="">any language</option><option value="en">en</option><option value="hinglish">hinglish</option><option value="hi">hi</option><option value="ta">ta</option></select>
-<select id="fg"><option value="">any age</option><option value="lt1h">under 1 hour</option><option value="1h-24h">1 to 24 hours</option><option value="gt24h">over 24 hours</option></select>
-<label style="font-size:12px"><input type="checkbox" id="fa"> needs attention</label><label style="font-size:12px"><input type="checkbox" id="fc" checked> contacted only</label></div><div id="list"></div></section>
-<section><div id="head" style="padding:8px 12px;border-bottom:1px solid #eee;font-size:14px">Select a conversation</div><div id="log"></div>
-<div id="compose"><input id="ct" placeholder="Take over to reply" disabled><button id="cs" disabled>Send</button><button id="tk" disabled>Take over</button><button id="rl" disabled>Release</button><button id="cl" disabled>Close</button></div></section>
-<section id="side"><div>Select a conversation</div></section></main></div>
+<header><h1>RescueDesk · NDR desk</h1><span id="who"></span><button id="poll">Poll TMS now</button><button id="demo">New demo chat</button><a class="btn" id="csv" href="/api/console/export.csv" hidden>Export CSV</a><button id="set" hidden>Settings</button><button id="out">Sign out</button></header>
+<div id="banner" role="status"></div><div id="tiles" aria-label="key figures"></div>
+<details><summary>Breakdown by brand and language · report filters</summary>
+<div class="filters"><label>Brand <select id="mb"><option value="">all</option></select></label><label>Failed from <input type="date" id="mf"></label><label>to <input type="date" id="mt"></label></div>
+<div id="splits" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;overflow-x:auto"></div></details>
+<main><section aria-label="conversations"><div class="filters">
+<select id="fs" aria-label="state"><option value="">all states</option><option>new</option><option>contacted</option><option>awaiting_confirm</option><option>collecting_slot</option><option>collecting_address</option><option>resolved_reattempt</option><option>resolved_rto</option><option>opted_out</option><option>closed_abusive</option><option>handed_to_ops</option><option>closed_by_agent</option><option>stale_closed</option></select>
+<select id="fb" aria-label="brand"><option value="">all brands</option></select>
+<select id="fr" aria-label="reason"><option value="">all reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
+<select id="fl" aria-label="language"><option value="">any language</option><option value="en">en</option><option value="hinglish">hinglish</option><option value="hi">hi</option><option value="ta">ta</option></select>
+<select id="fg" aria-label="age"><option value="">any age</option><option value="lt1h">under 1 hour</option><option value="1h-24h">1 to 24 hours</option><option value="gt24h">over 24 hours</option></select>
+<label><input type="checkbox" id="fa"> needs attention</label><label><input type="checkbox" id="fc" checked> contacted only</label></div><div id="list"></div></section>
+<section aria-label="transcript"><div id="head" style="padding:8px 12px;border-bottom:1px solid #eee;font-size:14px">Select a conversation</div><div id="log" role="log"></div>
+<div id="compose"><input id="ct" aria-label="reply" maxlength="1000" placeholder="Take over to reply" disabled><button id="cs" disabled>Send</button><button id="tk" disabled>Take over</button><button id="rl" disabled>Release</button><button id="cl" disabled>Close</button></div></section>
+<section id="side" aria-label="details"><div>Select a conversation</div></section></main></div>
+<dialog id="dlg" aria-label="settings"><form method="dialog" id="sf"><h3>Settings</h3>
+<label>Reminder after (minutes) <input type="number" id="s1" min="1" max="1440" required></label>
+<label>Hand to desk after reminder (minutes) <input type="number" id="s2" min="1" max="2880" required></label>
+<label>Ops contact shown to customers <input type="text" id="s3" maxlength="120" required></label>
+<label><input type="checkbox" id="s4"> TMS writes enabled</label><label><input type="checkbox" id="s5"> Outbound messages enabled</label>
+<button class="p" value="save">Save</button> <button value="cancel" formnovalidate>Cancel</button></form></dialog>
+<div id="toast" role="alert"></div>
 <script>
-const $=s=>document.querySelector(s);let sel=null,me=null;
-const api=async(p,o={})=>{const r=await fetch('/api'+p,{headers:{'Content-Type':'application/json'},...o});if(r.status===401){showLogin();throw new Error('401')}return r};
+const $=s=>document.querySelector(s);let sel=null,me=null,stream=null,timer=null,openSeq=0;
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5000)};
+async function api(p,o={}){let r;try{r=await fetch('/api'+p,{headers:{'Content-Type':'application/json'},...o})}catch{toast('Cannot reach the server');throw new Error('offline')}
+ if(r.status===401){showLogin();throw new Error('401')}return r}
+const get=async p=>{const r=await api(p);if(!r.ok)throw new Error(r.status);return r.json()};
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
-function showLogin(){$('#login').style.display='block';$('#app').style.display='none'}
-$('#lb').onclick=async()=>{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('#em').value,password:$('#pw').value})});
- if(!r.ok){$('#le').textContent='Wrong email or password';return}init()};
-async function init(){try{const r=await api('/auth/me');me=await r.json()}catch{return}
- $('#login').style.display='none';$('#app').style.display='flex';$('#who').textContent=me.email;
- refresh();new EventSource('/api/console/stream').addEventListener('conv',debounce(()=>{refresh();if(sel)open(sel,true)},400));
- setInterval(refresh,15000)}
-function debounce(f,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}}
-function split(title,rows){if(!rows||!rows.length)return null;const w=el('div','split');w.append(el('b','',title));const t=el('table');t.innerHTML='<tr><th></th><th>Total</th><th>Contacted</th><th>Replied</th><th>Rescued</th><th>Cost/rescue</th></tr>';rows.forEach(r=>{const x=t.insertRow();[r.key,r.total,r.contacted,r.replied,r.rescued,r.cost_per_rescue_inr===null?'-':r.cost_per_rescue_inr].forEach(v=>x.insertCell().textContent=v)});w.append(t);return w}
-async function tiles(){const m=await(await api('/metrics')).json();const T=(l,v,bad)=>{const d=el('div','tile'+(bad?' bad':''));d.append(el('b','',v===null?'-':v),el('span','',l));return d};
- const box=$('#tiles');box.innerHTML='';
- [['Contacted',m.contacted],['Replied',m.replied],['Rescued',m.rescued],['RTO',m.rto],['Opted out',m.opted_out],['Handed to ops',m.handed_to_ops],['Needs attention',m.needs_attention,m.needs_attention>0],
-  ['Median resolve (min)',m.median_resolve_minutes],['First contact in 30 min %',m.sla_30min_pct],['Cost / rescue (INR)',m.cost_per_rescue_inr,m.cost_per_rescue_inr>10],['Failed writes',m.failed_actions,m.failed_actions>0]].forEach(a=>box.append(T(...a)));
- {const sp=$('#splits');sp.innerHTML='';[split('By brand',m.by_brand),split('By language',m.by_language)].forEach(x=>x&&sp.append(x))}
- const b=$('#banner');if(m.queued_actions>0){b.style.display='block';b.textContent=`TMS writes queued: ${m.queued_actions} (retrying automatically)`}else b.style.display='none'}
-async function refresh(){tiles().catch(()=>{});
- const q=new URLSearchParams();if($('#fs').value)q.set('state',$('#fs').value);if($('#fr').value)q.set('reason',$('#fr').value);if($('#fl').value)q.set('lang',$('#fl').value);if($('#fg').value)q.set('age',$('#fg').value);
+const time=t=>new Date(t).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'});
+const age=m=>m<60?m+'m':m<1440?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
+function showLogin(){me=null;stream?.close();clearInterval(timer);$('#login').style.display='block';$('#app').style.display='none'}
+$('#login').onsubmit=async e=>{e.preventDefault();$('#le').textContent='';
+ try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('#em').value,password:$('#pw').value})});
+ if(!r.ok){$('#le').textContent=(await r.json()).error?.message||'Sign-in failed';return}init()}catch{$('#le').textContent='Cannot reach the server'}};
+$('#out').onclick=async()=>{await api('/auth/logout',{method:'POST'});showLogin()};
+async function init(){try{me=await get('/auth/me')}catch{showLogin();return}
+ $('#login').style.display='none';$('#app').style.display='flex';$('#who').textContent=me.email+' ('+me.role+')';
+ $('#csv').hidden=me.role==='agent';$('#set').hidden=me.role!=='admin';
+ const brands=await get('/console/brands');for(const id of['#fb','#mb']){const s=$(id);s.length=1;brands.forEach(b=>s.append(new Option(b,b)))}
+ refresh();stream?.close();stream=new EventSource('/api/console/stream');
+ const changed=debounce(()=>{refresh();if(sel)open(sel,true)},500);stream.addEventListener('conv',changed);stream.addEventListener('msg',changed);
+ clearInterval(timer);timer=setInterval(refresh,15000)}
+function debounce(f,ms){let t;return()=>{if(!t)t=setTimeout(()=>{t=null;f()},ms)}}
+function split(title,rows){if(!rows?.length)return null;const w=el('div','split');w.append(el('b','',title));const t=el('table');t.innerHTML='<tr><th></th><th>Total</th><th>Contacted</th><th>Replied</th><th>Rescued</th><th>Opted out</th><th>Cost/rescue</th></tr>';rows.forEach(r=>{const x=t.insertRow();[r.key,r.total,r.contacted,r.replied,r.rescued,r.opted_out,r.cost_per_rescue_inr??'-'].forEach(v=>x.insertCell().textContent=v)});w.append(t);return w}
+async function tiles(){const q=new URLSearchParams();if($('#mb').value)q.set('brand',$('#mb').value);if($('#mf').value)q.set('from',$('#mf').value+'T00:00:00+05:30');if($('#mt').value)q.set('to',$('#mt').value+'T23:59:59+05:30');
+ const [m,s]=await Promise.all([get('/metrics?'+q),get('/console/status')]);
+ const T=(l,v,bad)=>{const d=el('div','tile'+(bad?' bad':''));d.append(el('b','',v??'-'),el('span','',l));return d};
+ $('#tiles').replaceChildren(...[['Contacted',m.contacted],['Replied',m.replied],['Rescued',m.rescued],['RTO',m.rto],['No reply',m.no_reply],['Opted out',m.opted_out],['Handed to ops',m.handed_to_ops],['Needs attention',m.needs_attention,m.needs_attention>0],
+  ['Median resolve (min)',m.median_resolve_minutes],['First contact in 30 min %',m.sla_30min_pct],['Cost / rescue (INR)',m.cost_per_rescue_inr,m.cost_per_rescue_inr>10],['Failed writes',m.failed_actions,m.failed_actions>0],
+  ['Waiting for first message',s.waiting_first_contact],['Bot reply p95 (ms)',s.reply_latency_ms.p95,s.reply_latency_ms.p95>8000]].map(a=>T(...a)));
+ $('#splits').replaceChildren(...[split('By brand',m.by_brand),split('By language',m.by_language)].filter(Boolean));
+ const lines=s.alerts.map(a=>el('div',a.severity,a.message));if(s.queued>0)lines.push(el('div','',`TMS writes queued: ${s.queued} (retrying automatically)`));$('#banner').replaceChildren(...lines)}
+async function refresh(){if(!me)return;tiles().catch(()=>{});
+ const q=new URLSearchParams();for(const [id,k] of[['fs','state'],['fb','brand'],['fr','reason'],['fl','lang'],['fg','age']])if($('#'+id).value)q.set(k,$('#'+id).value);
  if($('#fa').checked)q.set('attention','1');if($('#fc').checked)q.set('active','1');
- const rows=await(await api('/console/conversations?'+q)).json();const L=$('#list');L.innerHTML='';
- if(!rows.length)L.append(el('div','row','No conversations match.'));
- rows.forEach(r=>{const d=el('div','row'+(r.id===sel?' sel':''));const b=el('b','',`${r.customer_name} · ${r.brand}`);
-  b.append(el('span','chip',r.state));if(r.owner==='human')b.append(el('span','chip human','human'));if(r.needs_attention)b.append(el('span','chip warn','attention'));
-  d.append(b,el('small','',`${r.reason_code} · ${r.language||'-'} · ${r.city}`),el('small','',r.last_text||'(no message yet)'));d.onclick=()=>open(r.id);L.append(d)})}
-async function open(id,quiet){sel=id;const c=await(await api('/console/conversations/'+id)).json();
- $('#head').textContent=`${c.customer_name} (${c.customer_phone}) · ${c.brand} · ${c.awb} · state ${c.state}`;
- const log=$('#log');log.innerHTML='';c.messages.forEach(m=>{const d=el('div','m '+(m.direction==='in'?'in':'out'),m.text);
-  d.append(el('small','',`${m.sender}${m.intent?' · '+m.intent:''} · ${new Date(m.created_at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})}`));log.append(d)});log.scrollTop=log.scrollHeight;
- const mine=c.owner==='human'&&c.owner_user===me.email;$('#ct').disabled=!mine;$('#cs').disabled=!mine;$('#tk').disabled=c.owner==='human';$('#rl').disabled=!mine;$('#cl').disabled=!mine;
- $('#ct').placeholder=mine?'Type a reply':(c.owner==='human'?'Owned by '+c.owner_user:'Take over to reply');
- const s=$('#side');s.innerHTML='';const h=t=>s.append(el('h3','',t));
+ let rows;try{rows=await get('/console/conversations?'+q)}catch{return}
+ const L=$('#list'),focused=document.activeElement?.dataset?.id,top=L.scrollTop;L.replaceChildren();
+ if(!rows.length)L.append(el('p','row',$('#fa').checked?'No conversations need attention.':'No conversations match.'));
+ rows.forEach(r=>{const d=el('button','row'+(r.id===sel?' sel':''));d.type='button';d.dataset.id=r.id;d.setAttribute('aria-current',r.id===sel);
+  const b=el('b','',`${r.customer_name??'(removed)'} · ${r.brand}`);
+  b.append(el('span','chip',r.state));if(r.owner==='human')b.append(el('span','chip human','human'));if(r.needs_attention)b.append(el('span','chip warn','attention'));if(r.sla_breached)b.append(el('span','chip warn','SLA missed'));
+  d.append(b,el('small','',`${r.reason_code} · ${r.language||'-'} · ${r.city??''} · ${age(r.age_min)} old`),el('small','',r.last_text||'(no message yet)'));d.onclick=()=>open(r.id);L.append(d);if(r.id===focused)d.focus()});
+ L.scrollTop=top}
+async function open(id,quiet){sel=id;const seq=++openSeq;let c;try{c=await get('/console/conversations/'+id)}catch{return}
+ if(seq!==openSeq)return; /* a newer click already won */
+ $('#head').textContent=`${c.customer_name??'(removed)'} (${c.customer_phone}) · ${c.brand} · ${c.awb} · state ${c.state}`;
+ const log=$('#log'),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40,keep=log.scrollTop;log.replaceChildren();
+ c.messages.forEach(m=>{const d=el('div','m '+(m.direction==='in'?'in':'out'));const t=el('div','',m.text);if(m.lang)t.lang=m.lang==='hinglish'?'hi-Latn':m.lang;d.append(t,el('small','',`${m.sender}${m.intent?' · '+m.intent:''} · ${time(m.created_at)}`));log.append(d)});
+ log.scrollTop=!quiet||atEnd?log.scrollHeight:keep;
+ const mine=c.owner==='human'&&c.owner_user===me.email,lead=me.role!=='agent',locked=c.opted_out;
+ $('#ct').disabled=$('#cs').disabled=!mine||locked;$('#tk').disabled=mine||(c.owner==='human'&&!lead);$('#rl').disabled=$('#cl').disabled=!(mine||(c.owner==='human'&&lead));
+ $('#tk').dataset.force=c.owner==='human'&&!mine?'1':'';
+ $('#ct').placeholder=locked?'Customer opted out: no messages can be sent':mine?'Type a reply':c.owner==='human'?'Owned by '+c.owner_user:'Take over to reply';
+ const s=$('#side'),sTop=s.scrollTop;s.replaceChildren();const h=t=>s.append(el('h3','',t));
  h('First-contact SLA (30 min)');{const x=c.sla;s.append(el('div','chip '+(x.status==='met'?'ok':x.status==='breached'?'warn':''),`${x.status}: ${x.minutes} min${x.status==='running'?' so far':' to first message'}`))}
- h('Shipment');s.append(el('div','',`Reason: ${c.reason_code}\nAttempt at: ${c.attempted_at}\nCOD: ₹${c.cod_amount}\nPincode on file: ${c.address_pincode}`));s.lastChild.style.whiteSpace='pre-wrap';
+ h('Shipment');{const d=el('div','',`Reason: ${c.reason_code}\nItem: ${c.item}\nAttempt at: ${c.attempted_at}\nCOD: ₹${c.cod_amount}\nPincode on file: ${c.address_pincode??'-'}`);d.style.whiteSpace='pre-wrap';s.append(d)}
  h('Collected');s.append(el('pre','',JSON.stringify(c.slots,null,1)));
- h('TMS actions');const t=el('table');t.innerHTML='<tr><th>Action</th><th>Status</th><th>Tries</th></tr>';c.actions.forEach(a=>{const r=t.insertRow();r.insertCell().textContent=a.action;r.insertCell().textContent=a.status+(a.error?' ('+a.error+')':'');r.insertCell().textContent=a.attempts});s.append(t);
- h('Cost so far (INR)');s.append(el('div','',String((c.cost_channel+c.cost_llm).toFixed(2))));
+ h('TMS actions');{const t=el('table');t.innerHTML='<tr><th>Action</th><th>Status</th><th>Tries</th><th></th></tr>';c.actions.forEach(a=>{const r=t.insertRow();r.insertCell().textContent=a.action;r.insertCell().textContent=a.status+(a.error?' ('+a.error+')':'');r.insertCell().textContent=a.attempts;const x=r.insertCell();
+  if(a.status==='failed'||a.status==='retry'){const b=el('button','','Retry');b.onclick=async()=>{b.disabled=true;const res=await api('/console/actions/'+a.id+'/retry',{method:'POST'});if(!res.ok)toast((await res.json()).error.message);open(sel,true)};x.append(b)}});s.append(t)}
+ h('Shipment timeline');{const ul=el('div','tl');(c.timeline||[]).forEach(x=>{const r=el('div','tlr '+x.kind);r.append(el('small','',new Date(x.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})),el('span','',x.title));if(x.detail)r.append(el('small','',String(x.detail).slice(0,120)));ul.append(r)});s.append(ul)}
+ h('Cost so far (INR)');s.append(el('div','',(c.cost_channel+c.cost_llm).toFixed(2)));s.scrollTop=quiet?sTop:0;
  if(!quiet)refresh()}
-const act=async(p,b)=>{if(!sel)return;const r=await api('/console/conversations/'+sel+p,{method:'POST',body:JSON.stringify(b||{})});if(!r.ok){alert((await r.json()).error.message)}open(sel)};
-$('#tk').onclick=()=>act('/takeover');$('#rl').onclick=()=>act('/release');$('#cl').onclick=()=>act('/release',{close:true});
-$('#cs').onclick=async()=>{const t=$('#ct').value;if(!t.trim())return;$('#ct').value='';await act('/messages',{text:t})};
+const act=async(p,b)=>{if(!sel)return false;const r=await api('/console/conversations/'+sel+p,{method:'POST',body:JSON.stringify(b||{})});if(!r.ok)toast((await r.json()).error.message);open(sel,true);return r.ok};
+$('#tk').onclick=()=>{const force=!!$('#tk').dataset.force;if(force&&!confirm('Another agent has this chat. Take it over?'))return;act('/takeover',{force})};
+$('#rl').onclick=()=>act('/release');$('#cl').onclick=()=>{if(confirm('Close this conversation?'))act('/release',{close:true})};
+$('#cs').onclick=async()=>{const t=$('#ct').value;if(!t.trim())return;$('#ct').value='';if(!await act('/messages',{text:t}))$('#ct').value=t};
 $('#ct').onkeydown=e=>{if(e.key==='Enter')$('#cs').click()};
-['fs','fr','fl','fa','fc'].forEach(i=>$('#'+i).onchange=refresh);
-$('#poll').onclick=async()=>{$('#poll').disabled=true;try{await api('/admin/poll',{method:'POST'})}finally{$('#poll').disabled=false;refresh()}};
-$('#demo').onclick=async()=>{const r=await fetch('/api/demo/new',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();if(j.id)window.open('/chat.html?c='+j.id,'_blank');else alert(j.error.message);refresh()};
-init().then(()=>{if(!me)showLogin()});
+['fs','fb','fr','fl','fg','fa','fc','mb','mf','mt'].forEach(i=>$('#'+i).onchange=refresh);
+$('#poll').onclick=async()=>{$('#poll').disabled=true;try{const r=await api('/admin/poll',{method:'POST'});const j=await r.json();toast(r.ok?`Polled: ${j.added} new, ${j.total} open`:j.error.message)}finally{$('#poll').disabled=false;refresh()}};
+$('#demo').onclick=async()=>{const r=await fetch('/api/demo/new',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();if(j.id)window.open('/chat.html?c='+j.id,'_blank','noopener');else toast(j.error.message);refresh()};
+$('#set').onclick=async()=>{const s=await get('/admin/settings');$('#s1').value=s.reminder_delay_min;$('#s2').value=s.handoff_delay_min;$('#s3').value=s.ops_contact;$('#s4').checked=s.writes_enabled;$('#s5').checked=s.outbound_enabled;$('#dlg').returnValue='';$('#dlg').showModal()};
+$('#dlg').onclose=async()=>{if($('#dlg').returnValue!=='save')return;const r=await api('/admin/settings',{method:'POST',body:JSON.stringify({reminder_delay_min:+$('#s1').value,handoff_delay_min:+$('#s2').value,ops_contact:$('#s3').value,writes_enabled:$('#s4').checked,outbound_enabled:$('#s5').checked})});toast(r.ok?'Settings saved':(await r.json()).error.message);refresh()};
+init();
 </script></body></html>

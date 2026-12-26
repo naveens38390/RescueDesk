@@ -8,7 +8,7 @@ export function createMock({ port = 0, failRate = 0, ratePerMin = 30, now = () =
   const events = fs.existsSync(dataFile)
     ? fs.readFileSync(dataFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
   const ships = new Map();
-  const state = { writes: [], calls: 0, idem: new Map(), hits: [], webhooks: [], rejected429: 0 };
+  const state = { writes: [], calls: 0, idem: new Map(), hits: [], webhooks: [], rejected429: 0, keys: new Set(), loseWriteResponses: 0 };
   const open = new Map();
   events.forEach((e, i) => {
     const ev = { ...e, ndr_id: 'NDRMOCK' + String(i + 1).padStart(5, '0'), awb: 'DLVMOCK' + String(100000 + i),
@@ -32,6 +32,7 @@ export function createMock({ port = 0, failRate = 0, ratePerMin = 30, now = () =
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       state.calls++;
+      state.keys.add(String(req.headers.authorization || ''));
       const url = new URL(req.url, 'http://x');
       const p = url.pathname;
       if (p === '/_debug/state') return send(res, 200, { writes: state.writes, calls: state.calls });
@@ -83,6 +84,8 @@ export function createMock({ port = 0, failRate = 0, ratePerMin = 30, now = () =
         result = { ok: true, awb, action: act, status: s.status };
         state.writes.push({ awb, action: act, body: j, key });
         if (key) state.idem.set(key, result);
+        // Fault injection: the write succeeded but the response is lost (the connection drops)
+        if (state.loseWriteResponses > 0) { state.loseWriteResponses--; return req.socket.destroy(); }
         return send(res, 200, result);
       }
       if (req.method === 'POST' && p === '/v1/webhooks') { state.webhooks.push(j.url); return send(res, 200, { ok: true }); }

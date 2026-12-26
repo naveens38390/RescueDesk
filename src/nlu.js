@@ -26,7 +26,7 @@ export function detectLanguage(text) {
   return n >= 2 ? 'en' : null;
 }
 
-const STOP_EXACT = /^\W*(stop|stop all|unsubscribe|optout|opt out|रोको|स्टॉप|நிறுத்து|நிறுத்துங்கள்)\W*$/u;
+const STOP_EXACT = /^\W*(stop|stop all|unsubscribe|optout|opt out|band karo|band kar do|band karein|बंद करो|बंद करें|बंद कर दो|रोको|स्टॉप|நிறுத்து|நிறுத்துங்கள்)\W*$/u;
 const STOP_PHRASES = ['stop bhejna', 'bhejna band', 'message band', 'messages band', 'mat bhejo', 'msg band', 'do not message', "dont message", 'stop messaging', 'stop texting',
   'मत भेजो', 'संदेश बंद', 'मैसेज बंद', 'मैसेज मत', 'நிறுத்து', 'செய்தி அனுப்ப வேண்டாம்'];
 export const isAbuse = (raw) => has(norm(raw), ['idiot', 'useless', 'stupid', 'go to hell', 'worst company', 'bastard', 'bakwas', 'pagal', 'bekaar', 'bekar',
@@ -138,10 +138,22 @@ export const looksLikeAddress = (raw) => {
 };
 
 // --- aggregate -------------------------------------------------------------
+// "kal shaam ghar pe nahi tha" = "I was not home YESTERDAY evening": a clause about the past must not
+// be read as the day or time the customer wants. A clause counts as past only if it has a past-tense
+// word and nothing that asks for something ("theek hai", "aana", "come"...). Roman "the" is left out: it is English.
+const PAST_WORDS = ['tha', 'thi', 'was', 'wasn', 'wasnt', 'were', 'werent', 'yesterday', 'था', 'थी', 'थे'];
+const WANT = /\b(theek|thik|chalega|aana|aao|aa ?jao|bhejo|bhej ?do|bhejna|kar ?do|karo|karna|rahunga|rahungi|rahenge|hounga|milunga|milenge|come|deliver it|will be|can you|works|fine|please)\b|ठीक|चलेगा|आना|आओ|आ जाओ|भेजो|भेज दो|कर दो|करो|करना|रहूंगा|रहूँगा|रहूंगी|रहेंगे|मिलूंगा/i;
+export function stripPast(raw) {
+  const parts = String(raw).split(/[,.;!?\n।]+|\b(?:but|lekin|magar|isliye)\b|लेकिन|इसलिए/i);
+  const keep = parts.filter((c) => !(anyWord(norm(c), PAST_WORDS) && !WANT.test(c)));
+  return { text: keep.join(' , '), stripped: keep.length < parts.length };
+}
+
 export function parse(raw) {
   const text = String(raw || '');
   const pin = parsePincode(text);
   const addr = parseAddress(text);
+  const when = stripPast(text); // day and time are read only from what is not about the past
   return {
     lang: detectLanguage(text),
     abuse: isAbuse(text),
@@ -152,9 +164,10 @@ export function parse(raw) {
     prepaid: wantsPrepaid(text),
     yes: isYes(text),
     no: isNo(text),
-    day: parseDay(text),
-    weekday: parseWeekday(text),
-    slot: parseSlot(text),
+    day: parseDay(when.text),
+    pastOnly: when.stripped && parseDay(when.text) === null && !parseSlot(when.text) && parseWeekday(when.text) === null,
+    weekday: parseWeekday(when.text),
+    slot: parseSlot(when.text),
     pin,
     address: looksLikeAddress(text) ? addr : null,
   };
@@ -169,6 +182,8 @@ const ADDR_WORDS = /\b(flat|house|plot|block|sector|apartments?|colony|nagar|roa
  */
 export function maskForLlm(raw, redact = []) {
   let t = String(raw)
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<EMAIL>')
+    .replace(/(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]\d{5}(?!\d)/g, '<PHONE>') // 98765 43210
     .replace(/\d{10,}/g, '<PHONE>')
     .replace(/(?<!\d)\d{5,9}(?!\d)/g, '<PIN>');
   for (const w of redact.map((x) => String(x || '').trim()).filter((x) => x.length >= 2)) {

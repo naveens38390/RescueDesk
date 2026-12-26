@@ -5,4 +5,5 @@ node_modules/
 data/*.db*
 Learn.md
 LANGUAGE-REVIEW.md
-docs
+docs/*
+!docs/discovery.md

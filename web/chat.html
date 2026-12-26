@@ -1,39 +1,59 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery chat</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;background:#d9d2c5;height:100vh;display:flex;justify-content:center}
+*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;background:#d9d2c5;height:100vh;height:100dvh;display:flex;justify-content:center}
 .app{width:100%;max-width:480px;height:100%;display:flex;flex-direction:column;background:#efeae2}
-header{background:#075e54;color:#fff;padding:12px 16px}header b{display:block}header small{opacity:.8}
+header{background:#075e54;color:#fff;padding:12px 16px}header b{display:block}header small{opacity:.85}
 #log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
-.m{max-width:80%;padding:8px 10px;border-radius:8px;white-space:pre-wrap;word-wrap:break-word;box-shadow:0 1px 1px #0002;font-size:15px}
+.m{max-width:80%;padding:8px 10px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 1px 1px #0002;font-size:15px;flex-shrink:0}
 .in{align-self:flex-end;background:#d9fdd3}.out{align-self:flex-start;background:#fff}.agent{border-left:4px solid #075e54}
-.who{font-size:11px;color:#075e54;font-weight:600}.t{font-size:10px;color:#667;text-align:right}
-#chips{display:flex;gap:6px;flex-wrap:wrap;padding:4px 12px}#chips button{border:1px solid #075e54;background:#fff;color:#075e54;border-radius:16px;padding:6px 12px;cursor:pointer;font-size:14px}
-form{display:flex;gap:8px;padding:8px;background:#f0f0f0}input{flex:1;padding:10px;border-radius:20px;border:1px solid #ccc;font-size:16px}form button{border:0;background:#075e54;color:#fff;border-radius:50%;width:42px;font-size:18px;cursor:pointer}
+.who{font-size:11px;color:#075e54;font-weight:600}.t{font-size:10px;color:#556;text-align:right}
+.failed{border:1px solid #b00020}.failed button{display:block;margin-top:4px;color:#b00020;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+#typing{align-self:flex-start;font-size:12px;color:#556;padding:0 14px;min-height:18px}
+#chips{display:flex;gap:6px;flex-wrap:wrap;padding:4px 12px}#chips button{border:1px solid #075e54;background:#fff;color:#075e54;border-radius:16px;padding:8px 14px;cursor:pointer;font-size:14px}
+form{display:flex;gap:8px;padding:8px;background:#f0f0f0}input{flex:1;min-width:0;padding:10px;border-radius:20px;border:1px solid #bbb;font-size:16px}form button{border:0;background:#075e54;color:#fff;border-radius:50%;width:44px;height:44px;font-size:18px;cursor:pointer}
 .start{margin:auto;text-align:center;padding:24px}.start button{padding:12px 20px;font-size:16px;border:0;background:#075e54;color:#fff;border-radius:8px;cursor:pointer}
+:focus-visible{outline:3px solid #f5a623;outline-offset:2px}
 </style></head><body><div class="app">
 <header><b id="title">Delivery help</b><small id="sub">Dellivery</small></header>
-<div id="log"></div><div id="chips"></div>
-<form id="f"><input id="txt" autocomplete="off" placeholder="Type a message" aria-label="message"><button aria-label="send">&#10148;</button></form></div>
+<div id="log" role="log" aria-live="polite" aria-label="conversation"></div><div id="typing" role="status"></div><div id="chips"></div>
+<form id="f"><input id="txt" autocomplete="off" maxlength="1000" placeholder="Type a message" aria-label="message"><button aria-label="send">&#10148;</button></form></div>
 <script>
 const $=s=>document.querySelector(s),log=$('#log');
 const id=new URLSearchParams(location.search).get('c');
+const seen=new Set();
+const LANG={hi:'hi',ta:'ta',en:'en',hinglish:'hi-Latn'};
 const clock=t=>new Date(t).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'});
-function add(m){const d=document.createElement('div');d.className='m '+(m.direction==='in'?'in':'out')+(m.sender==='agent'?' agent':'');
+let pending=[];
+function bubble(m){const d=document.createElement('div');d.className='m '+(m.direction==='in'?'in':'out')+(m.sender==='agent'?' agent':'');
  if(m.sender==='agent'){const w=document.createElement('div');w.className='who';w.textContent='Dellivery team';d.appendChild(w)}
- d.appendChild(document.createTextNode(m.text));const t=document.createElement('div');t.className='t';t.textContent=clock(m.created_at||Date.now());d.appendChild(t);
- log.appendChild(d);log.scrollTop=log.scrollHeight;
- if(m.direction==='out'){showChips(m.chips)}}
-function showChips(c){const box=$('#chips');box.innerHTML='';(c||[]).forEach(x=>{const b=document.createElement('button');b.textContent=x;b.onclick=()=>send(x);box.appendChild(b)})}
-async function send(text){if(!text.trim())return;showChips(null);$('#txt').value='';
- await fetch(`/api/chat/${id}/messages`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})})}
+ const body=document.createElement('div');body.textContent=m.text;if(LANG[m.lang])body.lang=LANG[m.lang];d.appendChild(body);
+ const t=document.createElement('div');t.className='t';t.textContent=m.pending?'sending…':clock(m.created_at||Date.now())+(m.direction==='in'?' ✓✓':'');d.appendChild(t);
+ log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+function add(m){const key=m.mid??m.id;if(key!==undefined){if(seen.has(key))return;seen.add(key)}
+ if(m.direction==='in'){const i=pending.findIndex(p=>p.text===m.text);if(i>=0){pending[i].el.remove();pending.splice(i,1)}}
+ bubble(m);
+ if(m.direction==='out'){$('#typing').textContent='';showChips(m.chips)}}
+function showChips(c){const box=$('#chips');box.replaceChildren();(c||[]).forEach(x=>{const b=document.createElement('button');b.type='button';b.textContent=x;b.onclick=()=>send(x);box.appendChild(b)})}
+async function send(text){text=text.trim();if(!text||!id)return;showChips(null);$('#txt').value='';
+ const p={text,el:bubble({direction:'in',text,pending:true})};pending.push(p);$('#typing').textContent='typing…';
+ try{const r=await fetch(`/api/chat/${id}/messages`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error?.message||'not sent');
+  await load();
+ }catch(e){pending=pending.filter(x=>x!==p);p.el.classList.add('failed');p.el.lastChild.textContent='Not sent: '+e.message;
+  const b=document.createElement('button');b.type='button';b.textContent='Try again';b.onclick=()=>{p.el.remove();send(text)};p.el.appendChild(b)}
+ $('#typing').textContent=''}
+/* Fetch anything missed, for example while the phone was offline or the server restarted. */
+async function load(){const r=await fetch('/api/chat/'+id);if(!r.ok)return null;const c=await r.json();c.messages.forEach(add);return c}
 async function start(){
- if(!id){log.innerHTML='<div class="start"><p>Demo: start a chat as a customer whose delivery just failed.</p><button id="go">Start demo chat</button><p id="err" style="color:#a00"></p></div>';
-  $('#go').onclick=async()=>{const r=await fetch('/api/demo/new',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();
-   if(j.id)location.search='?c='+j.id;else $('#err').textContent=(j.error&&j.error.message)||'failed'};return}
- const r=await fetch('/api/chat/'+id);if(!r.ok){log.textContent='Chat not found';return}
- const c=await r.json();$('#title').textContent=c.brand;$('#sub').textContent='Delivery help · Dellivery';
- c.messages.forEach(add);
- const es=new EventSource(`/api/chat/${id}/stream`);es.addEventListener('msg',e=>{const m=JSON.parse(e.data);add({...m,created_at:new Date()})});
+ if(!id){log.innerHTML='<div class="start"><p>Demo: start a chat as a customer whose delivery just failed.</p><button id="go">Start demo chat</button><p id="err" role="alert" style="color:#a00"></p></div>';
+  $('#f').style.display='none';
+  $('#go').onclick=async()=>{$('#go').disabled=true;try{const r=await fetch('/api/demo/new',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();
+   if(j.id){location.search='?c='+j.id;return}$('#err').textContent=j.error?.message||'failed'}catch{$('#err').textContent='Cannot reach the server. Please try again.'}$('#go').disabled=false};return}
+ let c=null;try{c=await load()}catch{}
+ if(!c){log.textContent='Chat not found, or the server is waking up. Reload in a few seconds.';return}
+ $('#title').textContent=c.brand;$('#sub').textContent='Delivery help · Dellivery';
+ const es=new EventSource(`/api/chat/${id}/stream`);es.addEventListener('msg',e=>add({...JSON.parse(e.data),created_at:new Date()}));
+ es.onopen=()=>load().catch(()=>{});
 }
 $('#f').onsubmit=e=>{e.preventDefault();send($('#txt').value)};
 start();

@@ -37,8 +37,14 @@ export function loadConfig(over = {}) {
     llmTimeoutMs: num(e.LLM_TIMEOUT_MS, 6000),
     costChannel: num(e.COST_PER_CONVERSATION_CHANNEL, 1.0),
     costLlmCall: num(e.COST_PER_LLM_CALL, 0.2),
+    brandsFile: e.BRANDS_FILE || 'config/brands.json',
+    evalHooks: /^(1|true|yes)$/i.test(e.EVAL_HOOKS_ENABLED || ''),
     alertAfterFailures: num(e.ALERT_AFTER_FAILURES, 3),
     firstContactSlaMin: 30,
+    adminPassword: e.ADMIN_PASSWORD || '',
+    retentionDays: num(e.RETENTION_DAYS, 90),
+    backupDir: e.BACKUP_DIR || '',
+    maxWriteAttempts: num(e.MAX_WRITE_ATTEMPTS, 30),
     ...over,
   };
 }

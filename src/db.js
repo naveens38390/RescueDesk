@@ -2,6 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { hashPassword } from './security.js';
+
+export { hashPassword };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS ndr_events (
@@ -38,6 +41,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, password_hash TEXT, role TEXT);
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, email TEXT, role TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX IF NOT EXISTS ix_action_conv ON tms_actions(conversation_id, status);
+CREATE INDEX IF NOT EXISTS ix_action_due ON tms_actions(status, next_at);
+CREATE INDEX IF NOT EXISTS ix_ndr_attempted ON ndr_events(attempted_at);
+CREATE INDEX IF NOT EXISTS ix_audit_entity ON audit_log(entity, entity_id);
 `;
 
 export const nowIso = () => new Date().toISOString();
@@ -50,14 +58,19 @@ export function openDb(file = ':memory:') {
   return db;
 }
 
-export const hashPassword = (pw, salt = 'rd') => crypto.scryptSync(pw, salt, 32).toString('hex');
 export const phoneHash = (phone, salt) =>
   crypto.createHash('sha256').update(salt + String(phone).replace(/\D/g, '').slice(-10)).digest('hex');
 
-export function seedUsers(db) {
-  const ins = db.prepare('INSERT OR IGNORE INTO users(email,password_hash,role) VALUES (?,?,?)');
+/**
+ * The agent and lead logins are the contest's public test logins. The admin account (settings and kill
+ * switches) exists only when the operator sets ADMIN_PASSWORD, so a visitor cannot switch the service off.
+ */
+export function seedUsers(db, { adminPassword = '' } = {}) {
+  const ins = db.prepare('INSERT OR REPLACE INTO users(email,password_hash,role) VALUES (?,?,?)');
   ins.run('agent@example.test', hashPassword('agent123'), 'agent');
   ins.run('lead@example.test', hashPassword('lead123'), 'lead');
+  if (adminPassword.length >= 10) ins.run('admin@example.test', hashPassword(adminPassword), 'admin');
+  else db.prepare("DELETE FROM users WHERE email='admin@example.test'").run();
 }
 
 export function audit(db, actor, action, entity, entityId, detail = {}) {

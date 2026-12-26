@@ -1,0 +1,12 @@
+{
+  "_comment": "Per-brand policy (G2). 'default' applies to every brand; a brand entry overrides only the keys it sets. Keys: tone (friendly|formal), allowedActions (reattempt, address, payment_mode, rto, opt_out; opt_out can never be removed), languages (en, hinglish, hi, ta). The shipped file restricts nothing except tone; restrictions are covered by tests with a temporary config.",
+  "default": {
+    "tone": "friendly",
+    "allowedActions": ["reattempt", "address", "payment_mode", "rto", "opt_out"],
+    "languages": ["en", "hinglish", "hi", "ta"]
+  },
+  "brands": {
+    "Lenskart Lite": { "tone": "formal" },
+    "Snitch": { "tone": "formal" }
+  }
+}

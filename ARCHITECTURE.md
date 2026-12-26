@@ -100,3 +100,16 @@ Before the first message the service reads the shipment from the TMS. Opted-out 
 - **FR-36** Console age filter (under 1 hour, 1 to 24 hours, over 24 hours since the failed attempt).
 - **FR-37** Conversation view shows the first-contact SLA: running, met or breached, with minutes.
 - **FR-39** `/api/metrics` returns `by_brand` and `by_language` (total, contacted, replied, rescued, opted out, handed to ops, cost, cost per rescue); the console shows them under "Breakdown by brand and language".
+
+## Test hooks, timeline and brand policy (added 2026-12-22)
+- **Test hooks** (`/api/eval/...`, behind `EVAL_HOOKS_ENABLED`): `startEval` builds a per-conversation `TmsClient` from the caller's key (kept in an in-memory map, never persisted), reads the NDR with `GET /v1/ndr?awb=`, and contacts the customer immediately. Unlike normal first contact it fails open if the TMS cannot be asked (a test must get an opening message), but still honours a TMS opt-out. `evalMessage` waits for the full turn, including the TMS write, and returns only the replies added during it. Eval conversations are excluded from the poller's stale-close.
+- **Timeline (M4):** `timelineFor` merges the failed attempt, NDR receipt, every message, every TMS write step (queued, retried, succeeded or failed), every state change (logged in `patch`) and desk actions into one ordered list per shipment.
+- **Brand policy (G2):** `src/brands.js` validates `config/brands.json`. The engine blocks disallowed actions both at the offer and again at confirmation; the language is clamped inside the engine so slot names follow it.
+
+## Robustness and operations (added 2026-12-23)
+- **Opt-out before everything.** STOP is checked before the state machine, so it works after a resolution, after handoff and while a desk agent owns the chat.
+- **Outbox.** A row is claimed with a conditional update before sending, so two callers cannot send it twice. Rows left in `sending` by a crash are retried at start-up with the same key. Retries run every minute until the desk is alerted, then back off to 15 minutes, then fail to the desk, where Retry re-uses the key.
+- **One run at a time.** A slow poll or timer run is shared by later callers instead of overlapping.
+- **Roles.** agent < lead < admin. Admin exists only when `ADMIN_PASSWORD` is set.
+- **Privacy.** `log.js` masks before writing; `ops.js` anonymises after the retention period and keeps the hashed suppression list.
+- **Trade-off:** rate limits, throttles and latency samples live in memory. That is right for one instance; several instances would need a shared store.

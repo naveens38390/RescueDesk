@@ -8,7 +8,7 @@ import { loadConfig } from '../src/config.js';
 
 async function boot() {
   const clock = { t: new Date('2026-12-21T05:00:00Z') };
-  const mock = createMock({ port: 0, ratePerMin: 1e9 });
+  const mock = createMock({ port: 0, ratePerMin: 1e9, now: () => clock.t });
   const mp = await mock.start();
   const cfg = loadConfig({ tmsBase: `http://localhost:${mp}`, tmsKey: 'k', tmsRate: 1e9, salt: 't' });
   const app = createServer(cfg, { db: openDb(':memory:'), tms: new TmsClient(cfg, new Limiter(1e9)), now: () => clock.t });
@@ -68,5 +68,22 @@ test('FR-37: the conversation shows a first-contact SLA: running, met, breached'
   await t.app.svc.firstContact(idLate);
   d = await t.get('/api/console/conversations/' + idLate);
   assert.equal(d.sla.status, 'breached'); assert.equal(d.sla.minutes, 90);
+  await t.close();
+});
+
+test('M4: the shipment timeline lists every event in order: failure, ingest, messages, TMS write, state changes, takeover', async () => {
+  const t = await boot();
+  const ev = { ...t.mock.list[5], ndr_id: 'TL1', attempted_at: minsAgo(t.clock.t, 10) };
+  const id = t.app.svc.ingest(ev, 'webhook');
+  await t.app.svc.firstContact(id);
+  await t.app.svc.onCustomerMessage(id, 'kal shaam theek hai'); await t.app.svc.onCustomerMessage(id, 'haan');
+  await t.app.svc.takeover(id, 'agent@example.test');
+  const d = await t.get('/api/console/conversations/' + id);
+  const titles = d.timeline.map((x) => x.title);
+  const at = (re) => titles.findIndex((x) => re.test(x));
+  for (const re of [/Delivery failed/, /NDR received/, /^Bot:/, /^Customer: kal shaam/, /TMS write queued: reattempt/, /TMS write succeeded: reattempt/, /State: .* to resolved_reattempt/, /takeover by agent@example.test/]) assert.ok(at(re) >= 0, 'missing ' + re);
+  assert.ok(at(/Delivery failed/) < at(/NDR received/) && at(/TMS write queued/) < at(/TMS write succeeded/));
+  assert.deepEqual(d.timeline.map((x) => x.at), [...d.timeline.map((x) => x.at)].sort(), 'chronological');
+  assert.ok(d.timeline.find((x) => /NDR received/.test(x.title)).detail.includes('webhook'));
   await t.close();
 });

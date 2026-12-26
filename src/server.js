@@ -4,62 +4,141 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
-import { openDb, seedUsers, hashPassword, audit, nowIso } from './db.js';
+import { openDb, seedUsers, audit, nowIso } from './db.js';
 import { TmsClient } from './tms.js';
 import { createService } from './service.js';
+import { verifyPassword, hashPassword, safeEqual, sha256, clientIp, createThrottle } from './security.js';
+import { purgeOld, backup, toCsv, exportRows } from './ops.js';
+import { log } from './log.js';
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-const maskPhone = (p) => (p ? '******' + String(p).slice(-4) : '');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const maskPhone = (p) => (p ? '******' + String(p).split('~')[0].slice(-4) : '');
+const SESSION_MS = 24 * 3600 * 1000;
+const MAX_BODY = 64 * 1024;
+const RANK = { agent: 1, lead: 2, admin: 3 };
+// Unknown email: still spend the time of a password check, so responses do not reveal which accounts exist.
+const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
+
+class HttpError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
 
 export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient(cfg), now } = {}) {
-  seedUsers(db);
+  seedUsers(db, { adminPassword: cfg.adminPassword });
   const svc = createService({ cfg, db, tms, now });
-  const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'" };
-  const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  const clock = () => (now ? now() : new Date());
+  const SEC = {
+    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cross-Origin-Opener-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  };
+  const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https';
+  const json = (res, code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(body)); };
   const fail = (res, code, c, m) => json(res, code, { error: { code: c, message: m } });
-  const readBody = (req) => new Promise((ok) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 1e6) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { ok({}); } }); });
+
+  /** JSON object body, at most 64 KB. Anything else is refused, never guessed at. */
+  const readBody = (req) => new Promise((ok, bad) => {
+    let size = 0, over = false;
+    const parts = [];
+    req.on('data', (d) => {
+      if (over) return; // keep draining so the 413 can still be delivered
+      size += d.length;
+      if (size > MAX_BODY) { over = true; bad(new HttpError(413, 'TOO_LARGE', 'request body too large')); } else parts.push(d);
+    });
+    req.on('end', () => {
+      if (over) return;
+      if (!size) return ok({});
+      try {
+        const v = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return bad(new HttpError(400, 'VALIDATION', 'JSON object expected'));
+        ok(v);
+      } catch { bad(new HttpError(400, 'VALIDATION', 'invalid JSON')); }
+    });
+    req.on('error', bad);
+  });
+
   const cookie = (req, n) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === n)?.[1];
-  const SESSION_MS = 24 * 3600 * 1000;
+  // Only a hash of the session token is stored, so a copy of the database cannot be used to sign in.
   const session = (req) => {
     const t = cookie(req, 'rd_session');
-    const s = t ? db.prepare('SELECT * FROM sessions WHERE token=?').get(t) : null;
-    if (s && Date.parse(s.created_at) + SESSION_MS < (now ? now() : new Date()).getTime()) { db.prepare('DELETE FROM sessions WHERE token=?').run(t); return null; }
+    if (!t) return null;
+    const s = db.prepare('SELECT * FROM sessions WHERE token=?').get(sha256(t));
+    if (s && Date.parse(s.created_at) + SESSION_MS < clock().getTime()) { db.prepare('DELETE FROM sessions WHERE token=?').run(s.token); return null; }
     return s || null;
   };
+
   // Login throttle: 8 failures per client per 15 minutes (slows password guessing on a public URL).
-  const fails = new Map();
-  const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-  const throttled = (ip) => { const f = fails.get(ip); return f && f.n >= 8 && Date.now() - f.t < 15 * 60000; };
-  const noteFail = (ip) => { const f = fails.get(ip); fails.set(ip, f && Date.now() - f.t < 15 * 60000 ? { n: f.n + 1, t: f.t } : { n: 1, t: Date.now() }); if (fails.size > 5000) fails.clear(); };
+  const logins = createThrottle({ windowMs: 15 * 60000 });
+  // Request throttle per client: protects the TMS budget and the database from a runaway or hostile client.
+  const hits = createThrottle({ windowMs: 60000 });
+  const limit = (req, bucket, max) => { if (!hits.take(bucket + ':' + clientIp(req), max)) throw new HttpError(429, 'RATE_LIMITED', 'too many requests, please slow down'); };
   // Health check result is cached so an uptime monitor does not spend TMS rate-limit tokens.
   let healthCache = { at: 0, tms: 'unknown' };
+  const stats = { requests: 0, errors: 0 };
 
+  const streams = new Map(); // client -> open event streams
+  let openStreams = 0;
   const sse = (req, res, onSub) => {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    const ip = clientIp(req);
+    if (openStreams >= 300 || (streams.get(ip) || 0) >= 20) throw new HttpError(429, 'TOO_MANY_STREAMS', 'too many live connections');
+    openStreams++; streams.set(ip, (streams.get(ip) || 0) + 1);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 2000\n\n');
     const ping = setInterval(() => res.write(': ping\n\n'), 20000);
     const off = onSub((ev, data) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
-    req.on('close', () => { clearInterval(ping); off(); });
+    res.on('close', () => {
+      clearInterval(ping); off(); openStreams--;
+      const n = (streams.get(ip) || 1) - 1;
+      if (n > 0) streams.set(ip, n); else streams.delete(ip);
+    });
   };
+  svc.bus.setMaxListeners(0);
 
+  /** M4: one ordered timeline of everything that happened to a shipment's rescue attempt. */
+  const timelineFor = (c) => {
+    const ev = [];
+    const add = (at, kind, title, detail) => at && ev.push({ at, kind, title, ...(detail ? { detail } : {}) });
+    const n = db.prepare('SELECT source, received_at FROM ndr_events WHERE ndr_id=?').get(c.ndr_id) || {};
+    add(c.attempted_at, 'tms', 'Delivery failed at the door', c.reason_code);
+    add(n.received_at, 'system', 'NDR received', 'via ' + (n.source || 'unknown'));
+    for (const m of db.prepare('SELECT direction,sender,text,intent,created_at FROM messages WHERE conversation_id=? ORDER BY id').all(c.id))
+      add(m.created_at, m.direction === 'in' ? 'customer' : m.sender === 'agent' ? 'agent' : 'bot', (m.direction === 'in' ? 'Customer: ' : m.sender === 'agent' ? 'Agent: ' : 'Bot: ') + m.text.slice(0, 160), m.intent || undefined);
+    for (const a of db.prepare('SELECT action,params,status,attempts,error,created_at,done_at FROM tms_actions WHERE conversation_id=? ORDER BY id').all(c.id)) {
+      add(a.created_at, 'tms', 'TMS write queued: ' + a.action, a.params);
+      if (a.status === 'done') add(a.done_at, 'tms', 'TMS write succeeded: ' + a.action, a.attempts > 1 ? a.attempts + ' tries, same idempotency key' : undefined);
+      else if (a.status === 'failed') add(a.done_at, 'tms', 'TMS write failed: ' + a.action, a.error);
+      else if (a.error) add(a.created_at, 'tms', 'TMS write retrying: ' + a.action, a.error);
+    }
+    for (const x of db.prepare("SELECT actor,action,detail,at FROM audit_log WHERE entity='conversation' AND entity_id=? ORDER BY id").all(c.id)) {
+      const d = JSON.parse(x.detail || '{}');
+      add(x.at, x.action === 'state_change' ? 'state' : 'desk', x.action === 'state_change' ? `State: ${d.from || 'new'} to ${d.to}` : x.action.replace(/_/g, ' ') + (x.actor !== 'system' ? ' by ' + x.actor : ''), x.action === 'state_change' ? d.outcome : Object.keys(d).length ? JSON.stringify(d) : undefined);
+    }
+    return ev.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  };
   const msgs = (id, since = 0) => db.prepare('SELECT id,direction,sender,text,intent,lang,created_at FROM messages WHERE conversation_id=? AND id>? ORDER BY id').all(id, since);
 
   const handler = async (req, res) => {
+    stats.requests++;
     for (const [k, v] of Object.entries(SEC)) res.setHeader(k, v);
-    const url = new URL(req.url, 'http://x');
-    const p = url.pathname;
+    if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
+      const url = new URL(req.url, 'http://x');
+      const p = url.pathname;
       if (p.startsWith('/api/')) return await api(req, res, url, p);
-      // static
-      let f = p === '/' ? '/index.html' : p;
-      const full = path.normalize(path.join(WEB, f));
-      if (!full.startsWith(WEB) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); return res.end('Not found'); }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
-      fs.createReadStream(full).pipe(res);
+      // static files
+      if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'METHOD_NOT_ALLOWED', 'GET only');
+      const full = path.normalize(path.join(WEB, p === '/' ? '/index.html' : p));
+      if (!full.startsWith(WEB + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404); return res.end('Not found'); }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(full).on('error', () => res.destroy()).pipe(res);
     } catch (e) {
-      console.error('request error', e.message);
+      if (e instanceof HttpError) { if (!res.headersSent) fail(res, e.status, e.code, e.message); return; }
+      stats.errors++;
+      log('error', 'request_failed', { method: req.method, path: String(req.url).split('?')[0], error: e.message });
       if (!res.headersSent) fail(res, 500, 'INTERNAL', 'internal error');
+      else res.destroy();
     }
   };
 
@@ -67,29 +146,44 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
     const m = req.method;
     if (m === 'GET' && p === '/api/health') {
       if (Date.now() - healthCache.at > 60000) {
-        let tmsOk;
-        try { await tms.pincode('560038'); tmsOk = 'reachable'; } catch { tmsOk = 'unreachable'; }
-        healthCache = { at: Date.now(), tms: tmsOk };
+        healthCache = { at: Date.now(), tms: healthCache.tms }; // one probe at a time
+        try { await tms.pincode('560038'); healthCache.tms = 'reachable'; } catch { healthCache.tms = 'unreachable'; }
       }
-      return json(res, 200, { ok: true, tms: healthCache.tms, writes_enabled: cfg.writesEnabled });
+      let dbOk = true;
+      try { db.prepare('SELECT 1').get(); } catch { dbOk = false; }
+      return json(res, dbOk ? 200 : 503, { ok: dbOk, tms: healthCache.tms, writes_enabled: cfg.writesEnabled });
     }
+    limit(req, 'api', 600);
+    // A browser sends Origin on cross-site requests: state-changing calls from another site are refused.
+    if (m !== 'GET' && req.headers.origin && !p.startsWith('/api/eval/') && !p.startsWith('/api/webhooks/')) {
+      let host = null;
+      try { host = new URL(req.headers.origin).host; } catch { /* "null" origin */ }
+      if (host !== req.headers.host) return fail(res, 403, 'BAD_ORIGIN', 'cross-site request refused');
+    }
+
     if (m === 'POST' && p === '/api/auth/login') {
       const ip = clientIp(req);
-      if (throttled(ip)) return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'too many failed logins, try again in 15 minutes');
+      if (logins.over(ip, 8)) return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'too many failed logins, try again in 15 minutes');
       const b = await readBody(req);
       const u = db.prepare('SELECT * FROM users WHERE email=?').get(String(b.email || ''));
-      if (!u || u.password_hash !== hashPassword(String(b.password || ''))) { noteFail(ip); return fail(res, 401, 'UNAUTHORIZED', 'bad credentials'); }
-      fails.delete(ip);
+      const good = verifyPassword(String(b.password || '').slice(0, 200), u ? u.password_hash : DUMMY_HASH) && !!u;
+      if (!good) { logins.add(ip); log('warn', 'login_failed', {}); return fail(res, 401, 'UNAUTHORIZED', 'bad credentials'); }
+      logins.reset(ip);
       const token = crypto.randomBytes(24).toString('hex');
-      db.prepare('INSERT INTO sessions(token,email,role,created_at) VALUES (?,?,?,?)').run(token, u.email, u.role, nowIso());
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': `rd_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
-      return res.end(JSON.stringify({ email: u.email, role: u.role }));
+      db.prepare('INSERT INTO sessions(token,email,role,created_at) VALUES (?,?,?,?)').run(sha256(token), u.email, u.role, nowIso());
+      audit(db, u.email, 'login', 'user', u.email);
+      return json(res, 200, { email: u.email, role: u.role }, { 'Set-Cookie': `rd_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400${isHttps(req) ? '; Secure' : ''}` });
+    }
+    if (m === 'POST' && p === '/api/auth/logout') {
+      const t = cookie(req, 'rd_session');
+      if (t) db.prepare('DELETE FROM sessions WHERE token=?').run(sha256(t));
+      return json(res, 200, { ok: true }, { 'Set-Cookie': 'rd_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0' });
     }
     if (m === 'POST' && p === '/api/webhooks/ndr') {
-      if (cfg.webhookSecret && req.headers['x-webhook-secret'] !== cfg.webhookSecret) return fail(res, 401, 'UNAUTHORIZED', 'bad secret');
+      if (cfg.webhookSecret && !safeEqual(req.headers['x-webhook-secret'] || '', cfg.webhookSecret)) return fail(res, 401, 'UNAUTHORIZED', 'bad secret');
       const b = await readBody(req);
       const ev = b.data || b.ndr || b;
-      if (!ev.ndr_id || !ev.awb) return fail(res, 400, 'VALIDATION', 'ndr_id and awb required');
+      if (!svc.validEvent(ev)) return fail(res, 400, 'VALIDATION', 'ndr_id and awb required');
       const id = svc.ingest(ev, 'webhook');
       return json(res, 200, { accepted: true, duplicate: !id });
     }
@@ -99,11 +193,17 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
     if ((mm = p.match(/^\/api\/chat\/([0-9a-f-]{36})(\/messages|\/stream)?$/))) {
       const id = mm[1], c = svc.convRow(id);
       if (!c) return fail(res, 404, 'NOT_FOUND', 'no such chat');
-      if (!mm[2] && m === 'GET') return json(res, 200, { id, brand: c.brand, item: c.item, language: c.language, state: c.state, messages: msgs(id) });
+      if (!mm[2] && m === 'GET') {
+        // the customer view never shows internal intent labels
+        return json(res, 200, { id, brand: c.brand, item: c.item, language: c.language, state: c.state, messages: msgs(id).map(({ intent, ...x }) => x) });
+      }
       if (mm[2] === '/messages' && m === 'POST') {
+        limit(req, 'chat', 60);
+        if (!hits.take('conv:' + id, 30)) return fail(res, 429, 'RATE_LIMITED', 'too many messages, please wait a minute');
         const b = await readBody(req);
-        const text = String(b.text || '').trim().slice(0, 1000);
+        const text = typeof b.text === 'string' ? b.text.trim().slice(0, 1000) : '';
         if (!text) return fail(res, 400, 'VALIDATION', 'text required');
+        if (db.prepare("SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND direction='in'").get(id).n >= 200) return fail(res, 429, 'RATE_LIMITED', 'this chat is full; the delivery desk will help you');
         await svc.onCustomerMessage(id, text);
         return json(res, 202, { accepted: true });
       }
@@ -115,29 +215,90 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
       }
     }
     if (m === 'POST' && p === '/api/demo/new') {
+      limit(req, 'demo', 10);
       const b = await readBody(req);
+      const reason = typeof b.reason === 'string' ? b.reason : null;
       const row = db.prepare(`SELECT c.id FROM conversations c JOIN ndr_events n USING(ndr_id) WHERE c.state IN ('new') AND n.source IN ('poll','webhook','demo')
-        ${b.reason ? 'AND n.reason_code=?' : ''} ORDER BY n.attempted_at DESC LIMIT 1`).get(...(b.reason ? [b.reason] : []));
+        ${reason ? 'AND n.reason_code=?' : ''} ORDER BY n.attempted_at DESC LIMIT 1`).get(...(reason ? [reason] : []));
       if (!row) return fail(res, 404, 'NOT_FOUND', 'no untouched NDR yet (wait for the first poll)');
-      svc.firstContact(row.id);
+      await svc.firstContact(row.id);
       return json(res, 200, { id: row.id });
+    }
+
+    // ---- test hooks for the contest's automated tests (off unless EVAL_HOOKS_ENABLED=true) ----
+    if (p.startsWith('/api/eval/')) {
+      if (!cfg.evalHooks) return fail(res, 404, 'NOT_FOUND', 'unknown route');
+      limit(req, 'eval', 300);
+      let mm;
+      if (m === 'POST' && p === '/api/eval/conversations') {
+        const b = await readBody(req);
+        if (typeof b.awb !== 'string' || !b.awb || b.awb.length > 80 || typeof b.tms_api_key !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(b.tms_api_key)) return fail(res, 400, 'VALIDATION', 'awb and tms_api_key required');
+        try {
+          const r = await svc.startEval({ awb: b.awb, apiKey: b.tms_api_key });
+          return json(res, 200, { conversation_id: r.id, messages: r.messages });
+        } catch (e) {
+          if (e.status === 404) return fail(res, 404, 'NOT_FOUND', 'no NDR for that AWB');
+          if (e.status === 401 || e.status === 403) return fail(res, 401, 'UNAUTHORIZED', 'TMS rejected the key');
+          log('error', 'eval_start_failed', { error: e.message });
+          return fail(res, 502, 'TMS_UNAVAILABLE', 'could not read the NDR from the TMS');
+        }
+      }
+      if (m === 'POST' && (mm = p.match(/^\/api\/eval\/conversations\/([0-9a-f-]{36})\/messages$/))) {
+        const b = await readBody(req);
+        if (typeof b.text !== 'string' || !b.text.trim()) return fail(res, 400, 'VALIDATION', 'text required');
+        try { return json(res, 200, { messages: await svc.evalMessage(mm[1], b.text.slice(0, 2000)) }); }
+        catch (e) { if (e.message === 'NOT_FOUND') return fail(res, 404, 'NOT_FOUND', 'no such conversation'); throw e; }
+      }
+      return fail(res, 404, 'NOT_FOUND', 'unknown route');
     }
 
     // ---- console (auth required) ----
     const s = session(req);
     if (!s) return fail(res, 401, 'UNAUTHORIZED', 'login required');
+    const need = (role) => { if (RANK[s.role] < RANK[role]) throw new HttpError(403, 'FORBIDDEN', `this needs the ${role} role`); };
+    const q = url.searchParams;
     if (m === 'GET' && p === '/api/auth/me') return json(res, 200, { email: s.email, role: s.role });
-    if (m === 'GET' && p === '/api/metrics') return json(res, 200, svc.metrics());
-    if (m === 'POST' && p === '/api/admin/poll') { return json(res, 200, await svc.pollOnce()); }
+    if (m === 'GET' && p === '/api/metrics') return json(res, 200, svc.metrics({ brand: q.get('brand'), from: q.get('from'), to: q.get('to') }));
+    if (m === 'GET' && p === '/api/console/status') return json(res, 200, { ...svc.status(), http: stats });
+    if (m === 'GET' && p === '/api/console/brands') return json(res, 200, db.prepare('SELECT DISTINCT brand FROM ndr_events WHERE brand IS NOT NULL ORDER BY brand').all().map((r) => r.brand));
+    if (m === 'GET' && p === '/api/console/export.csv') {
+      need('lead');
+      const rows = exportRows(db);
+      audit(db, s.email, 'export', 'database', 'conversations', { rows: rows.length });
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="rescuedesk.csv"', 'Cache-Control': 'no-store' });
+      return res.end(toCsv(rows, ['awb', 'brand', 'reason_code', 'language', 'state', 'outcome', 'attempted_at', 'first_contact_at', 'resolved_at', 'reminders_sent', 'cost_inr']));
+    }
+    if (p === '/api/admin/settings') {
+      need('admin');
+      if (m === 'GET') return json(res, 200, svc.getSettings());
+      if (m === 'POST') {
+        const b = await readBody(req);
+        try { return json(res, 200, svc.updateSettings(s.email, b)); }
+        catch (e) { if (e.message === 'INVALID_SETTING') return fail(res, 400, 'VALIDATION', 'invalid value for ' + e.key); throw e; }
+      }
+    }
+    if (m === 'POST' && p === '/api/admin/poll') {
+      limit(req, 'poll', 4);
+      try { return json(res, 200, await svc.pollOnce()); }
+      catch (e) { log('warn', 'manual_poll_failed', { error: e.message }); return fail(res, 502, 'TMS_UNAVAILABLE', 'the TMS could not be read'); }
+    }
+    if ((mm = p.match(/^\/api\/console\/actions\/(\d{1,12})\/retry$/)) && m === 'POST') {
+      try { return json(res, 200, await svc.retryAction(Number(mm[1]), s.email)); }
+      catch (e) {
+        if (e.message === 'NOT_FOUND') return fail(res, 404, 'NOT_FOUND', 'no such action');
+        if (e.message === 'NOT_RETRYABLE') return fail(res, 409, 'NOT_RETRYABLE', 'this write is not waiting or failed');
+        throw e;
+      }
+    }
     if (m === 'GET' && p === '/api/console/conversations') {
-      const q = url.searchParams, where = [], args = [];
+      const where = [], args = [];
       if (q.get('state')) { where.push('c.state=?'); args.push(q.get('state')); }
       if (q.get('brand')) { where.push('n.brand=?'); args.push(q.get('brand')); }
       if (q.get('reason')) { where.push('n.reason_code=?'); args.push(q.get('reason')); }
       if (q.get('lang')) { where.push('c.language=?'); args.push(q.get('lang')); }
       if (q.get('attention') === '1') where.push('c.needs_attention=1');
       // age of the NDR since the failed attempt: age=lt1h | 1h-24h | gt24h
-      const cut = (h) => new Date((now ? now() : new Date()).getTime() - h * 3600e3).toISOString();
+      const cut = (h) => new Date(clock().getTime() - h * 3600e3).toISOString();
       const age = q.get('age');
       if (age === 'lt1h') { where.push('n.attempted_at>?'); args.push(cut(1)); }
       else if (age === '1h-24h') { where.push('n.attempted_at<=? AND n.attempted_at>?'); args.push(cut(1), cut(24)); }
@@ -148,7 +309,10 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
         (SELECT text FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1) last_text
         FROM conversations c JOIN ndr_events n USING(ndr_id) ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY c.needs_attention DESC, COALESCE(c.last_customer_at, c.first_contact_at, n.attempted_at) DESC LIMIT 200`).all(...args);
-      return json(res, 200, rows.map((r) => ({ ...r, customer_phone: maskPhone(r.customer_phone) })));
+      const sla = cfg.firstContactSlaMin * 60000, t = clock().getTime();
+      return json(res, 200, rows.map((r) => ({ ...r, customer_phone: maskPhone(r.customer_phone),
+        age_min: Math.max(0, Math.round((t - Date.parse(r.attempted_at)) / 60000)),
+        sla_breached: (r.first_contact_at ? Date.parse(r.first_contact_at) : t) - Date.parse(r.attempted_at) > sla })));
     }
     if ((mm = p.match(/^\/api\/console\/conversations\/([0-9a-f-]{36})(?:\/(takeover|messages|release))?$/))) {
       const id = mm[1], c = svc.convRow(id);
@@ -158,20 +322,32 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
         const { customer_phone, items, ...safe } = c;
         // FR-37: first-contact SLA (30 min from the failed attempt)
         const due = new Date(Date.parse(c.attempted_at) + cfg.firstContactSlaMin * 60000);
-        const nowT = (now ? now() : new Date());
+        const nowT = clock();
         const sla = { due_at: due.toISOString(), first_contact_at: c.first_contact_at || null,
           status: c.first_contact_at ? (new Date(c.first_contact_at) <= due ? 'met' : 'breached') : (nowT > due ? 'breached' : 'running'),
           minutes: c.first_contact_at ? Math.round((new Date(c.first_contact_at) - Date.parse(c.attempted_at)) / 6000) / 10 : Math.round((nowT - Date.parse(c.attempted_at)) / 6000) / 10 };
-        return json(res, 200, { ...safe, customer_phone: maskPhone(customer_phone), messages: msgs(id), actions, sla });
+        return json(res, 200, { ...safe, customer_phone: maskPhone(customer_phone), opted_out: c.state === 'opted_out' || svc.isSuppressed(customer_phone || ''),
+          messages: msgs(id), actions, sla, timeline: timelineFor(c) });
       }
       try {
-        if (mm[2] === 'takeover' && m === 'POST') { await svc.takeover(id, s.email); return json(res, 200, { ok: true }); }
-        if (mm[2] === 'messages' && m === 'POST') { const b = await readBody(req); if (!String(b.text || '').trim()) return fail(res, 400, 'VALIDATION', 'text required'); await svc.agentReply(id, s.email, String(b.text).slice(0, 1000)); return json(res, 200, { ok: true }); }
-        if (mm[2] === 'release' && m === 'POST') { const b = await readBody(req); await svc.release(id, s.email, !!b.close); return json(res, 200, { ok: true }); }
+        if (mm[2] === 'takeover' && m === 'POST') {
+          const b = await readBody(req);
+          if (b.force) need('lead'); // only a lead may take a chat away from a colleague
+          await svc.takeover(id, s.email, { force: !!b.force });
+          return json(res, 200, { ok: true });
+        }
+        if (mm[2] === 'messages' && m === 'POST') { const b = await readBody(req); const text = typeof b.text === 'string' ? b.text.trim().slice(0, 1000) : ''; if (!text) return fail(res, 400, 'VALIDATION', 'text required'); await svc.agentReply(id, s.email, text); return json(res, 200, { ok: true }); }
+        if (mm[2] === 'release' && m === 'POST') {
+          const b = await readBody(req);
+          if (c.owner === 'human' && c.owner_user !== s.email) need('lead');
+          await svc.release(id, s.email, !!b.close);
+          return json(res, 200, { ok: true });
+        }
       } catch (e) {
         if (e.message === 'CONFLICT_OWNER') return fail(res, 409, 'CONFLICT_OWNER', `already owned by ${e.owner}`);
         if (e.message === 'NOT_OWNER') return fail(res, 409, 'NOT_OWNER', 'take over first');
         if (e.message === 'OPTED_OUT') return fail(res, 409, 'OPTED_OUT', 'customer opted out; message not sent');
+        if (e.message === 'PROMISE_BLOCKED') return fail(res, 422, 'PROMISE_BLOCKED', 'not sent: the desk may not promise refunds, discounts or free delivery');
         throw e;
       }
     }
@@ -186,22 +362,38 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
   }
 
   const server = http.createServer(handler);
+  server.headersTimeout = 20000;
+  server.requestTimeout = 60000; // slow-loris protection; event streams are responses, so they are unaffected
+  server.maxHeadersCount = 100;
   let timers = [];
   const startLoops = () => {
-    const safe = (name, fn) => async () => { try { await fn(); } catch (e) { console.error(name, 'failed:', e.message); } };
-    const poll = safe('poll', async () => { const r = await svc.pollOnce(); if (r.added) console.log(`poll: +${r.added} new NDRs (${r.total} open)`); });
-    poll(); timers.push(setInterval(poll, cfg.pollSec * 1000));
+    const safe = (name, fn) => async () => { try { await fn(); } catch (e) { log('error', name + '_failed', { error: e.message }); } };
+    const poll = safe('poll', async () => { const r = await svc.pollOnce(); if (r.added) log('info', 'poll', { added: r.added, open: r.total }); });
+    const housekeeping = safe('housekeeping', async () => {
+      purgeOld(db, cfg.retentionDays, clock());
+      if (cfg.backupDir) backup(db, cfg.backupDir, clock());
+    });
+    poll(); housekeeping();
+    timers.push(setInterval(poll, cfg.pollSec * 1000));
     timers.push(setInterval(safe('tick', () => svc.tick()), 5000));
+    timers.push(setInterval(safe('status', async () => { svc.status(); }), 60000));
+    timers.push(setInterval(housekeeping, 6 * 3600 * 1000));
   };
-  return { server, svc, db, startLoops, stop: () => { timers.forEach(clearInterval); server.close(); } };
+  const stop = () => { timers.forEach(clearInterval); timers = []; server.close(); server.closeAllConnections?.(); };
+  return { server, svc, db, startLoops, stop };
 }
 
 if (process.argv[1] && process.argv[1].endsWith('server.js')) {
   const cfg = loadConfig();
-  if (!cfg.tmsKey && !/localhost/.test(cfg.tmsBase)) console.warn('TMS_API_KEY is empty; TMS calls will fail');
-  if (!cfg.webhookSecret) console.warn('TMS_WEBHOOK_SECRET is empty; the webhook endpoint accepts anyone. Set it in production.');
+  if (!cfg.tmsKey && !/localhost/.test(cfg.tmsBase)) log('warn', 'config', { message: 'TMS_API_KEY is empty; TMS calls will fail' });
+  if (!cfg.webhookSecret) log('warn', 'config', { message: 'TMS_WEBHOOK_SECRET is empty; the webhook endpoint accepts anyone. Set it in production.' });
+  if (cfg.adminPassword && cfg.adminPassword.length < 10) log('warn', 'config', { message: 'ADMIN_PASSWORD is shorter than 10 characters; no admin account was created' });
+  if (cfg.salt === 'dev-salt') log('warn', 'config', { message: 'SUPPRESSION_SALT is the development default. Set it in production.' });
   const app = createServer(cfg);
-  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { console.log(sig, 'received, shutting down'); app.stop(); try { app.db.close(); } catch {} setTimeout(() => process.exit(0), 300).unref(); });
-  app.server.listen(cfg.port, () => console.log(`RescueDesk on http://localhost:${cfg.port}  (TMS: ${cfg.tmsBase})`));
+  // A stray rejected promise must not take the service down; an unknown crash state must (the host restarts us).
+  process.on('unhandledRejection', (e) => log('error', 'unhandled_rejection', { error: e?.message || String(e) }));
+  process.on('uncaughtException', (e) => { log('error', 'uncaught_exception', { error: e.message }); process.exit(1); });
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { log('info', 'shutdown', { signal: sig }); app.stop(); setTimeout(() => { try { app.db.close(); } catch { /* already closed */ } process.exit(0); }, 300).unref(); });
+  app.server.listen(cfg.port, () => log('info', 'listening', { url: `http://localhost:${cfg.port}`, tms: cfg.tmsBase }));
   app.startLoops();
 }
