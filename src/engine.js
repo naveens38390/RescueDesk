@@ -1,6 +1,6 @@
 // Conversation engine. step() decides what to say and which (single) action to queue.
 // It never touches the network or DB: the pincode check is injected via ctx.checkPincode.
-import { parse } from './nlu.js';
+import { parse, addressPart } from './nlu.js';
 import { validate } from './llm.js';
 import { placeMismatch } from './pinplace.js';
 import { allowedDates, checkSlot, istWeekday, istDateStr } from './ist.js';
@@ -60,6 +60,18 @@ export async function step(conv, text, ctx) {
   if (p.received) {
     out.intent = 'already_received'; delete slots.pending; out.state = 'handed_to_ops'; out.outcome = 'handed_to_ops'; out.attention = true;
     say('check_received'); return out;
+  }
+
+  // While an address is being collected, accept it in pieces and without commas.
+  const collecting = conv.state === 'collecting_address';
+  const other = p.refusal || p.later || p.human || p.received || p.addressChange || p.asking || p.offTopic || p.day !== null || p.slot || p.yes || p.no;
+  if (!p.address && !other && !slots.pending && (collecting || (conv.reason_code === 'ADDRESS_ISSUE' && p.pin))) {
+    const part = addressPart(text), have = slots.address || {};
+    const houseFirst = part.line1 && /\d/.test(part.line1) && part.looksLikeOne;
+    if (houseFirst && !/\d/.test(have.line1 || '')) p.address = { line1: have.line1 ? `${part.line1}, ${have.line1}` : part.line1, landmark: part.landmark };
+    else if (collecting && /\d/.test(have.line1 || '') && !have.landmark && !part.houseOnly && (part.landmark || (part.line1 || '').length >= 4)) p.address = { landmark: part.landmark || part.line1 };
+    else if (collecting && part.looksLikeOne) p.address = {};
+    if (p.address) return handleAddress(p, out, slots, conv, ctx, lang, say);
   }
 
   // A request to change the address, with no address in it yet. It replaces anything waiting for a yes or no.

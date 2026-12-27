@@ -283,7 +283,12 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
     }
     if (m === 'POST' && p === '/api/admin/poll') {
       limit(req, 'poll', 4);
-      try { return json(res, 200, await svc.pollLatest()); }
+      // After a restart a full read of the feed can take minutes: answer within 3 seconds and let it carry on.
+      const run = svc.pollLatest();
+      run.catch(() => {}); // still reported below if it fails in time
+      let timer;
+      const slow = new Promise((r) => { timer = setTimeout(r, 3000, { running: true }); });
+      try { return json(res, 200, await Promise.race([run, slow]).finally(() => clearTimeout(timer))); }
       catch (e) { log('warn', 'manual_poll_failed', { error: e.message }); return fail(res, 502, 'TMS_UNAVAILABLE', 'the TMS could not be read'); }
     }
     if ((mm = p.match(/^\/api\/console\/actions\/(\d{1,12})\/retry$/)) && m === 'POST') {

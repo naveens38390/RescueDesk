@@ -194,6 +194,14 @@ const SOONEST = /\b(asap|as soon as( possible)?|soonest|earliest|any ?time|any d
 export const wantsSoonest = (raw) => { const t = norm(raw); return t.split(/\s+/).length <= 8 && SOONEST.test(t) && !/jaldi (nahi|mat)|no (hurry|urgency)|not urgent|जल्दी नहीं/u.test(t); };
 export const wantsWeekend = (raw) => /\bweek ?end\b|वीकेंड|வார இறுதி/u.test(norm(raw));
 
+// A piece of an address, with or without commas: "A20 Gali number 2 ... Delhi", or just "A20".
+const HOUSE_NO = /^\W*(?:(?:house|flat|h\.?\s?no\.?|plot|makaan|makan|मकान|फ्लैट)\s*(?:no\.?|number)?\s*)?[a-z]{0,2}[\s\/-]?\d{1,4}(?:[\/-][a-z0-9]{1,4})?\W*$/i;
+const PART_WORDS = /\b(gali|galli|mohalla|gaon|village|vihar|puram|bagh|phase|near|house no|h\.? ?no)\b|मोहल्ला|गांव|विहार/iu;
+export const addressPart = (raw) => {
+  const t = String(raw).normalize('NFKC');
+  return { houseOnly: HOUSE_NO.test(t), looksLikeOne: HOUSE_NO.test(t) || ADDR_WORDS.test(t) || PART_WORDS.test(t), ...parseAddress(t) };
+};
+
 // --- aggregate -------------------------------------------------------------
 // "kal shaam ghar pe nahi tha" = "I was not home YESTERDAY evening": a clause about the past must not
 // be read as the day or time the customer wants. A clause counts as past only if it has a past-tense
