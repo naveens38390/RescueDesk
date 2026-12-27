@@ -1,8 +1,9 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery chat</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><title>Delivery chat</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;background:#d9d2c5;height:100vh;height:100dvh;display:flex;justify-content:center}
 .app{width:100%;max-width:480px;height:100%;display:flex;flex-direction:column;background:#efeae2}
-header{background:#075e54;color:#fff;padding:12px 16px}header b{display:block}header small{opacity:.85}
+header{background:#075e54;color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-shrink:0}header b{display:block}header small{opacity:.85}
+.home{color:#fff;text-decoration:none;border:1px solid #ffffff99;border-radius:6px;padding:8px 10px;font-size:13px;white-space:nowrap}
 #log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
 .m{max-width:80%;padding:8px 10px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 1px 1px #0002;font-size:15px;flex-shrink:0}
 .in{align-self:flex-end;background:#d9fdd3}.out{align-self:flex-start;background:#fff}.agent{border-left:4px solid #075e54}
@@ -14,7 +15,7 @@ form{display:flex;gap:8px;padding:8px;background:#f0f0f0}input{flex:1;min-width:
 .start{margin:auto;text-align:center;padding:24px}.start button{padding:12px 20px;font-size:16px;border:0;background:#075e54;color:#fff;border-radius:8px;cursor:pointer}
 :focus-visible{outline:3px solid #f5a623;outline-offset:2px}
 </style></head><body><div class="app">
-<header><b id="title">Delivery help</b><small id="sub">Dellivery</small></header>
+<header><a class="home" href="/">&#8592; Home</a><div><b id="title">Delivery help</b><small id="sub">Dellivery</small></div></header>
 <div id="log" role="log" aria-live="polite" aria-label="conversation"></div><div id="typing" role="status"></div><div id="chips"></div>
 <form id="f"><input id="txt" autocomplete="off" maxlength="1000" placeholder="Type a message" aria-label="message"><button aria-label="send">&#10148;</button></form></div>
 <script>
@@ -56,5 +57,8 @@ async function start(){
  es.onopen=()=>load().catch(()=>{});
 }
 $('#f').onsubmit=e=>{e.preventDefault();send($('#txt').value)};
+// Phones: keep the header and the last message in view when the keyboard opens.
+const fit=()=>{const v=window.visualViewport;if(!v)return;document.body.style.height=v.height+'px';window.scrollTo(0,0);log.scrollTop=log.scrollHeight};
+window.visualViewport?.addEventListener('resize',fit);
 start();
 </script></body></html>

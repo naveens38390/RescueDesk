@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RescueDesk console</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><title>RescueDesk console</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans","Noto Sans Devanagari","Noto Sans Tamil",system-ui,sans-serif;color:#1d2b25;background:#f4f6f5;height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
 header{background:#12372a;color:#fff;padding:8px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}header h1{font-size:18px;margin:0;flex:1}
@@ -9,7 +9,7 @@ details{padding:0 16px 6px;font-size:13px}
 main{flex:1 0 560px;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(240px,320px) minmax(0,1fr) minmax(220px,300px);gap:8px;padding:0 16px 16px;min-height:0;min-width:0}
 section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0}
 .filters,#compose,#head,#side>*{flex-shrink:0}
-@media (max-width:1000px){body{height:auto;min-height:100vh}main{flex:none;grid-template-rows:none;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(320px,auto)}#list{max-height:340px}#log{min-height:260px}}
+@media (max-width:1000px){body{height:auto;min-height:100vh}main{flex:none;grid-template-rows:none;grid-template-columns:minmax(0,1fr);padding:0 10px 16px;grid-auto-rows:minmax(320px,auto)}#list{max-height:340px}#log{min-height:260px}}
 .filters{padding:8px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #eee;font-size:12px}select,input[type=date]{padding:4px;font-size:12px}
 #list{overflow:auto;flex:1}.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eee;border-radius:0;padding:8px 10px;color:inherit}.row:hover,.row.sel{background:#eaf5ef}
 .row b{font-size:13px}.row small{display:block;color:#4b5b63;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -20,20 +20,26 @@ section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;
 #compose{display:flex;gap:6px;padding:8px;border-top:1px solid #eee;flex-wrap:wrap}#compose input{flex:1;min-width:140px;padding:8px}
 #side{padding:10px;overflow:auto;font-size:13px}#side h3{margin:10px 0 4px;font-size:13px}#side pre{white-space:pre-wrap;overflow-wrap:anywhere}
 table{width:100%;border-collapse:collapse;font-size:12px}td,th{border-bottom:1px solid #eee;text-align:left;padding:3px}
+.home{display:inline-block;border:1px solid #12372a;border-radius:6px;padding:6px 10px;font-size:13px;text-decoration:none;color:#12372a;background:#fff}
 #login{margin:80px auto;width:min(320px,92vw);background:#fff;padding:20px;border-radius:10px;border:1px solid #dde5e0}#login input{width:100%;padding:8px;margin:6px 0}
 #banner div{background:#fff3cd;padding:5px 16px;font-size:13px;border-bottom:1px solid #f0e0a0}#banner div.high{background:#ffe1e1}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d2b25;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;display:none;max-width:90vw}
 .tl{max-height:260px;overflow:auto;border-left:2px solid #dde5e0;padding-left:8px}.tlr{margin:4px 0;font-size:12px}.tlr small{display:block;color:#556}.tlr.tms span{color:#064}.tlr.state span{font-weight:600}.tlr.desk span{color:#850}
 dialog{border:1px solid #dde5e0;border-radius:10px;width:min(360px,92vw)}dialog label{display:block;margin:8px 0;font-size:13px}dialog input[type=text],dialog input[type=number]{width:100%;padding:6px}
+@media (max-width:600px){header{padding:8px 10px;gap:8px}header h1{flex:1 0 100%}#who{flex:1 0 100%;font-size:12px}header button,header .btn,header .home{padding:9px 10px}
+#tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px 10px}.tile{min-width:0;padding:5px 8px}.tile b{font-size:17px}.tile span{font-size:10px;line-height:1.25;display:block}
+details{padding:0 10px 6px}#splits>div{overflow-x:auto}#list{max-height:300px}#log{max-height:55vh}#compose button{flex:1;padding:10px}#compose input{flex:1 0 100%;font-size:16px}.filters select{flex:1 1 45%;min-width:0;font-size:14px;padding:7px}
+#login{margin:40px auto}#login input,#login button{font-size:16px}#login button{padding:10px 16px}}
 </style></head><body>
 <form id="login" style="display:none"><h2>RescueDesk console</h2>
+<p><a class="home" href="/">&#8592; Home</a></p>
 <input id="em" type="email" aria-label="email" autocomplete="username" value="agent@example.test"><input id="pw" type="password" aria-label="password" autocomplete="current-password" value="agent123"><button class="p">Sign in</button><p id="le" role="alert" style="color:#a00"></p></form>
 <div id="app" style="display:none;flex-direction:column;flex:1;min-height:0">
-<header><h1>RescueDesk · NDR desk</h1><span id="who"></span><button id="poll">Poll TMS now</button><button id="demo">New demo chat</button><a class="btn" id="csv" href="/api/console/export.csv" hidden>Export CSV</a><button id="set" hidden>Settings</button><button id="out">Sign out</button></header>
+<header><a class="home" href="/">&#8592; Home</a><h1>RescueDesk · NDR desk</h1><span id="who"></span><button id="poll">Poll TMS now</button><button id="demo">New demo chat</button><a class="btn" id="csv" href="/api/console/export.csv" hidden>Export CSV</a><button id="set" hidden>Settings</button><button id="out">Sign out</button></header>
 <div id="banner" role="status"></div><div id="tiles" aria-label="key figures"></div>
 <details><summary>Breakdown by brand and language · report filters</summary>
 <div class="filters"><label>Brand <select id="mb"><option value="">all</option></select></label><label>Failed from <input type="date" id="mf"></label><label>to <input type="date" id="mt"></label></div>
-<div id="splits" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;overflow-x:auto"></div></details>
+<div id="splits" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;overflow-x:auto"></div></details>
 <main><section aria-label="conversations"><div class="filters">
 <select id="fs" aria-label="state"><option value="">all states</option><option>new</option><option>contacted</option><option>awaiting_confirm</option><option>collecting_slot</option><option>collecting_address</option><option>resolved_reattempt</option><option>resolved_rto</option><option>opted_out</option><option>closed_abusive</option><option>handed_to_ops</option><option>closed_by_agent</option><option>stale_closed</option></select>
 <select id="fb" aria-label="brand"><option value="">all brands</option></select>
@@ -91,7 +97,7 @@ async function refresh(){if(!me)return;tiles().catch(()=>{});
  rows.forEach(r=>{const d=el('button','row'+(r.id===sel?' sel':''));d.type='button';d.dataset.id=r.id;d.setAttribute('aria-current',r.id===sel);
   const b=el('b','',`${r.customer_name??'(removed)'} · ${r.brand}`);
   b.append(el('span','chip',r.state));if(r.last_customer_at)b.append(el('span','chip ok','replied'));if(r.owner==='human')b.append(el('span','chip human','human'));if(r.needs_attention)b.append(el('span','chip warn','attention'));if(r.sla_breached)b.append(el('span','chip warn','SLA missed'));
-  d.append(b,el('small','',`${r.reason_code} · ${r.language||'-'} · ${r.city??''} · ${age(r.age_min)} old`),el('small','',r.last_text||'(no message yet)'));d.onclick=()=>open(r.id);L.append(d);if(r.id===focused)d.focus()});
+  d.append(b,el('small','',`${r.reason_code} · ${r.language||'-'} · ${r.city??''} · ${age(r.age_min)} old`),el('small','',r.last_text||'(no message yet)'));d.onclick=async()=>{await open(r.id);if(matchMedia('(max-width:1000px)').matches)$('#head').scrollIntoView({behavior:'smooth'})};L.append(d);if(r.id===focused)d.focus()});
  L.scrollTop=top}
 async function open(id,quiet){sel=id;const seq=++openSeq;let c;try{c=await get('/console/conversations/'+id)}catch{return}
  if(seq!==openSeq)return; /* a newer click already won */
