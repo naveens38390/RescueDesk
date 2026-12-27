@@ -91,7 +91,8 @@ export function parseSlot(raw) {
   return slotFromClock(t);
 }
 /** "after 5pm", "10 baje", "2 बजे" -> slot. Explicit am/pm wins; bare hours use daytime delivery sense. */
-function slotFromClock(t) {
+function slotFromClock(raw) {
+  const t = raw.replace(/(\d)\s*([ap])\.\s?m\.?/g, '$1 $2m'); // "2:00 p.m."
   const m = t.match(/(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm|baje|bje|बजे)\b/u) || t.match(/(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm|baje|bje|बजे)/u);
   if (!m) return null;
   let h = Number(m[1]);
