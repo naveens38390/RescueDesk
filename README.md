@@ -77,7 +77,7 @@ Updated at the end of each build step. See the table at the bottom for the lates
 ## Latest results
 - Line coverage of `src/`: 96% (`npm run coverage`).
 - Load test (5,000 conversations, mock TMS, this laptop): none lost, no duplicate writes, reply time p95 0.87 s with 50 customers writing at once. The real TMS limit caps first contact near 20 a minute.
-- `npm test`: 144 tests, 144 pass (opt-out in every state, crash recovery, roles, input limits, retention and log masking, parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps, test hooks, brand config).
+- `npm test`: 146 tests, 146 pass (opt-out in every state, crash recovery, roles, input limits, retention and log masking, parser, TMS client and limiter, full conversation flows, fault injection, 27 phrasings that are not in the gold set, HTTP server and auth, LLM fallback with a fake provider, server hardening, restart safety, console features, requirement gaps, test hooks, brand config).
 - `npm run eval`: 300/300 gold conversations pass against the mock TMS (en 94/94, hinglish 88/88, hi 69/69, ta 49/49).
 - **Caution:** I read the gold phrasings while writing the rules, so 100% is optimistic for real customers. The tests also use phrasings that are not in the gold set, but that is a small sample. Treat the gold score as a regression suite, not a forecast.
 - Verified once against the **real sandbox**: a chat re-attempt for "kal shaam" produced `REATTEMPT_SCHEDULED` for the next day, evening, on the TMS shipment.
@@ -156,6 +156,7 @@ What I did myself: chose the contest problem scope, created the repository and p
 - A reply that arrives after the server restarts while a write is queued is still sent, but the friendly success message uses a default text.
 - The LLM fallback has only been tested against a fake provider, never the live API.
 - Intent rules are tuned on the gold set; free-form phrasing outside it falls back to a clarifying question and then to the desk.
+- The address check is limited: house number, landmark, a pincode the TMS serves, and the region the pincode belongs to (when a state or big city is named). It cannot tell a wrong pincode within the same state.
 - Web chat only; no live WhatsApp. No outbound voice call (it needs a paid telephony service).
 - Rate limits and login throttles are held in memory, so they reset on restart and assume a single instance.
 - Language detection is word-list based. Unusual phrasing falls back to a clarifying question and then to the desk.

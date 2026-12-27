@@ -244,6 +244,12 @@ const T = {
     hi: (v) => `बताने के लिए धन्यवाद। मैंने कुछ नहीं बदला है, हमारी टीम डिलीवरी रिकॉर्ड जाँचेगी। आप ${v.ops} से भी बात कर सकते हैं।`,
     ta: (v) => `தெரிவித்ததற்கு நன்றி. நான் எதையும் மாற்றவில்லை, எங்கள் குழு டெலிவரி பதிவைச் சரிபார்க்கும். நீங்கள் ${v.ops} ஐயும் தொடர்பு கொள்ளலாம்.`,
   },
+  pin_mismatch: {
+    en: (v) => `Pincode ${v.pin} does not look like a ${v.place} pincode. Please send the correct pincode. If ${v.pin} is right, send it again.`,
+    hinglish: (v) => `Pincode ${v.pin} ${v.place} ka nahi lag raha. Kripya sahi pincode bhejiye. Agar ${v.pin} hi sahi hai, to dobara bhejiye.`,
+    hi: (v) => `पिनकोड ${v.pin} ${v.place} का नहीं लगता। कृपया सही पिनकोड भेजें। अगर ${v.pin} ही सही है, तो दोबारा भेजें।`,
+    ta: (v) => `பின்கோடு ${v.pin} ${v.place} பகுதியுடையதாகத் தெரியவில்லை. சரியான பின்கோடு அனுப்பவும். ${v.pin} சரி என்றால், மீண்டும் அனுப்பவும்.`,
+  },
   too_late: {
     en: (v) => `Sorry, this shipment can no longer be changed here. Our team will check and contact you. You can also reach ${v.ops}.`,
     hinglish: (v) => `Maaf kijiye, is shipment mein ab yahan badlav nahi ho sakta. Hamari team check karke sampark karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,

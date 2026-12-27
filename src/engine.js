@@ -2,6 +2,7 @@
 // It never touches the network or DB: the pincode check is injected via ctx.checkPincode.
 import { parse } from './nlu.js';
 import { validate } from './llm.js';
+import { placeMismatch } from './pinplace.js';
 import { allowedDates, checkSlot, istWeekday, istDateStr } from './ist.js';
 import { dayLabel, optionsText, slotName } from './compose.js';
 
@@ -198,6 +199,12 @@ async function handleAddress(p, out, slots, conv, ctx, lang, say) {
   if (!a.landmark) { say('ask_landmark'); return out; }
   if (!a.pincode) { say('ask_pincode'); return out; }
   if (!a.pinValid) { const bad = a.pincode; delete a.pincode; delete a.pinValid; say('bad_pincode', { pin: bad }); return out; }
+  // Ask once when the pincode belongs to another region. Sending the same pincode again keeps it.
+  const place = placeMismatch(`${a.line1}, ${a.landmark}`, a.pincode);
+  if (place && slots.pinAsked !== a.pincode) {
+    slots.pinAsked = a.pincode; const bad = a.pincode; delete a.pincode; delete a.pinValid;
+    say('pin_mismatch', { pin: bad, place }); return out;
+  }
   const chk = await ctx.checkPincode(a.pincode);
   if (!chk.ok) { const bad = a.pincode; delete a.pincode; delete a.pinValid; say(chk.reason === 'invalid' ? 'bad_pincode' : 'pin_unserviceable', { pin: bad }); return out; }
   slots.pending = 'address'; out.state = 'awaiting_confirm';
