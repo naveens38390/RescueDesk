@@ -274,7 +274,13 @@ export function createService({ cfg, db, tms, now = () => new Date(), llm = crea
       if (p.stop) { if (conv.state !== 'opted_out') await optOut(conv, p); return; }
       if (conv.owner === 'human') { patch(id, { needs_attention: 1 }); return; }
       if (TERMINAL.has(conv.state) && conv.state !== 'handed_to_ops') return; // never message again
-      if (conv.state === 'handed_to_ops') { patch(id, { needs_attention: 1 }); return; }
+      if (conv.state === 'handed_to_ops') {
+        // Say once that a person has it, so the customer is not left talking to silence.
+        const slots = conv.slots || {};
+        patch(id, { needs_attention: 1, slots: { ...slots, told_with_team: true } });
+        if (!slots.told_with_team) say(conv, 'with_team', {}, p.lang || conv.language);
+        return;
+      }
       if (conv.state === 'new') {
         await firstContact(id, { urgent: true });
         conv = convRow(id);

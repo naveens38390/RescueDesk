@@ -220,6 +220,24 @@ const T = {
     hi: (v) => `धन्यवाद। हमारी टीम जल्द ही आपसे संपर्क करेगी। आप ${v.ops} से भी बात कर सकते हैं।`,
     ta: (v) => `நன்றி. எங்கள் குழு விரைவில் உங்களைத் தொடர்பு கொள்ளும். நீங்கள் ${v.ops} ஐயும் தொடர்பு கொள்ளலாம்.`,
   },
+  with_team: {
+    en: (v) => `Your message is with our team, and they will get back to you. You can also reach ${v.ops}.`,
+    hinglish: (v) => `Aapka message hamari team ke paas hai, woh aapse sampark karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,
+    hi: (v) => `आपका संदेश हमारी टीम के पास है, वे आपसे संपर्क करेंगे। आप ${v.ops} से भी बात कर सकते हैं।`,
+    ta: (v) => `உங்கள் செய்தி எங்கள் குழுவிடம் உள்ளது, அவர்கள் உங்களைத் தொடர்பு கொள்வார்கள். நீங்கள் ${v.ops} ஐயும் தொடர்பு கொள்ளலாம்.`,
+  },
+  sorry_continue: {
+    en: () => 'Sorry for the trouble. I only want to help you get your parcel. Tell me a day and time, or say if you want to change the address or cancel.',
+    hinglish: () => 'Pareshani ke liye maaf kijiye. Main bas aapka parcel pahunchane mein madad karna chahta hoon. Din aur samay bataiye, ya address badalna ya cancel karna ho to batayein.',
+    hi: () => 'परेशानी के लिए क्षमा करें। मैं बस आपका पार्सल पहुँचाने में मदद करना चाहता हूँ। दिन और समय बताइए, या पता बदलना या रद्द करना हो तो बताइए।',
+    ta: () => 'சிரமத்திற்கு மன்னிக்கவும். உங்கள் பார்சலை சேர்க்க உதவவே விரும்புகிறேன். நாள், நேரம் சொல்லுங்கள், அல்லது முகவரி மாற்ற / ரத்து செய்ய வேண்டுமா என்று சொல்லுங்கள்.',
+  },
+  explain: {
+    en: (v) => `This is Dellivery, the delivery partner. Your ${v.item} from the shop "${v.brand}" has not been delivered yet. I can book a new day and time, change the address, or cancel it. What would you like?`,
+    hinglish: (v) => `Yeh Dellivery hai, delivery partner. "${v.brand}" shop se aapka ${v.item} abhi deliver nahi hua hai. Main naya din aur samay book kar sakta hoon, address badal sakta hoon, ya order cancel kar sakta hoon. Aap kya chahte hain?`,
+    hi: (v) => `यह Dellivery है, डिलीवरी पार्टनर। "${v.brand}" दुकान से आपका ${v.item} अभी डिलीवर नहीं हुआ है। मैं नया दिन और समय बुक कर सकता हूँ, पता बदल सकता हूँ, या ऑर्डर रद्द कर सकता हूँ। आप क्या चाहते हैं?`,
+    ta: (v) => `இது Dellivery, டெலிவரி பார்ட்னர். "${v.brand}" கடையிலிருந்து உங்கள் ${v.item} இன்னும் டெலிவரி ஆகவில்லை. புதிய நாள், நேரம் பதிவு செய்யலாம், முகவரி மாற்றலாம், அல்லது ரத்து செய்யலாம். என்ன செய்ய வேண்டும்?`,
+  },
   too_late: {
     en: (v) => `Sorry, this shipment can no longer be changed here. Our team will check and contact you. You can also reach ${v.ops}.`,
     hinglish: (v) => `Maaf kijiye, is shipment mein ab yahan badlav nahi ho sakta. Hamari team check karke sampark karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,

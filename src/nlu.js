@@ -29,7 +29,7 @@ export function detectLanguage(text) {
 const STOP_EXACT = /^\W*(stop|stop all|unsubscribe|optout|opt out|band karo|band kar do|band karein|बंद करो|बंद करें|बंद कर दो|रोको|स्टॉप|நிறுத்து|நிறுத்துங்கள்)\W*$/u;
 const STOP_PHRASES = ['stop bhejna', 'bhejna band', 'message band', 'messages band', 'mat bhejo', 'msg band', 'do not message', "dont message", 'stop messaging', 'stop texting',
   'मत भेजो', 'संदेश बंद', 'मैसेज बंद', 'मैसेज मत', 'நிறுத்து', 'செய்தி அனுப்ப வேண்டாம்'];
-export const isAbuse = (raw) => has(norm(raw), ['idiot', 'useless', 'stupid', 'go to hell', 'worst company', 'bastard', 'bakwas', 'pagal', 'bekaar', 'bekar',
+export const isAbuse = (raw) => has(norm(raw), ['idiot', 'useless', 'go to hell', 'worst company', 'bastard', 'bakwas', 'pagal', 'bekaar', 'bekar',
   'dimaag mat', 'harami', 'scam company', 'बेकार', 'परेशान मत', 'बकवास', 'पागल', 'பயனற்ற', 'தொல்லை', 'முட்டாள்', 'stop wasting']);
 const STOP_COMBO = [/(मैसेज|मेसेज|संदेश|message|messages|msg|sms|whatsapp).{0,24}(बंद|band|stop|mat |मत )/u, /(बंद|band|stop).{0,24}(मैसेज|मेसेज|संदेश|message|messages|msg|sms)/u];
 export const isStop = (raw) => {
@@ -53,7 +53,14 @@ export const wantsPrepaid = (raw) => has(norm(raw), ['online', 'upi', 'prepaid',
 const YES = ['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'correct', 'sure', 'right', 'confirm', 'confirmed', 'haan', 'han', 'haa', 'ji', 'sahi', 'bilkul',
   'हाँ', 'हां', 'हा', 'सही', 'ठीक', 'जी', 'ஆம்', 'சரி', 'ஆமாம்'];
 const NO = ['no', 'nope', 'nahi', 'nahin', 'wrong', 'galat', 'नहीं', 'नही', 'गलत', 'இல்லை', 'தவறு'];
-export const isYes = (raw) => anyWord(norm(raw), YES);
+// "not right now" and "I am not sure that is right" must never confirm anything.
+export const isYes = (raw) => { const t = norm(raw).replace(/\bright (now|away)\b/g, ' '); return !/\b(not|dont|cant|cannot)\b/.test(t) && anyWord(t, YES); };
+
+// "another date?", "I am not available right now": wants delivery, at a time not yet said.
+const LATER = ['another date', 'another day', 'another time', 'different date', 'different day', 'different time', 'other date', 'other day', 'reschedule', 're-schedule',
+  'not available', 'not at home', 'not right now', 'not now', 'deliver later', 'baad mein', 'baad me', 'kisi aur din', 'dusre din', 'doosre din', 'abhi nahi', 'ghar pe nahi hoon', 'ghar par nahi hoon',
+  'बाद में', 'किसी और दिन', 'दूसरे दिन', 'अभी नहीं', 'घर पर नहीं हूँ', 'घर पर नहीं हूं', 'வேறு நாள்', 'பிறகு', 'இப்போது இல்லை', 'வீட்டில் இல்லை'];
+export const wantsLater = (raw) => has(norm(raw), LATER);
 export const isNo = (raw) => anyWord(norm(raw), NO);
 
 // --- dates and slots -------------------------------------------------------
@@ -137,6 +144,18 @@ export const looksLikeAddress = (raw) => {
   return !!(a.line1 && /,/.test(a.line1) && /\d/.test(a.line1));
 };
 
+// "doosra address", "mujhe address change karna hai": asking to change the address without giving it yet.
+const ADDRESS = '(?:address|adress|addres|एड्रेस|पता|पते|முகவரி|விலாச)';
+const CHANGE = '(?:change|update|edit|wrong|new|different|another|badal|badl|doosra|dusra|doosre|dusre|naya|naye|galat|sahi karna|correct (?:my|the)|बदल|दूसर|नया|नए|गलत|மாற்ற|புதிய|வேறு|தவறு)';
+const ADDRESS_CHANGE = new RegExp(`${ADDRESS}.{0,20}${CHANGE}|${CHANGE}.{0,20}${ADDRESS}|(?:doosra|dusra|naya|galat) pata\\b|\\bpata (?:change|badal)`, 'u');
+const KEEP_ADDRESS = /(change|badal|badl)\w*\s+(nahi|mat)\b|(dont|do not|no need to) change|same address|बदलना नहीं|மாற்ற வேண்டாம்/u;
+export const wantsAddressChange = (raw) => { const t = norm(raw); return ADDRESS_CHANGE.test(t) && !KEEP_ADDRESS.test(t); };
+
+// "What order?", "who are you?", "what can you do?": a question to answer, not a failure to understand.
+const ASKING = ['what do you mean', 'what order', 'which order', 'what is this', 'who are you', 'who is this', 'what do you understand', 'what can you do',
+  'kaunsa order', 'kaun sa order', 'konsa order', 'kya order', 'aap kaun', 'kaun ho', 'kya matlab', 'कौन सा ऑर्डर', 'आप कौन', 'क्या मतलब', 'எந்த ஆர்டர்', 'நீங்கள் யார்'];
+export const asksAboutOrder = (raw) => has(norm(raw), ASKING);
+
 // --- aggregate -------------------------------------------------------------
 // "kal shaam ghar pe nahi tha" = "I was not home YESTERDAY evening": a clause about the past must not
 // be read as the day or time the customer wants. A clause counts as past only if it has a past-tense
@@ -157,6 +176,7 @@ export function parse(raw) {
   return {
     lang: detectLanguage(text),
     abuse: isAbuse(text),
+    grumble: /\bstupid\b/i.test(text), // mild: apologise once, close only if it happens again
     stop: isStop(text),
     discount: wantsDiscount(text),
     offTopic: isOffTopic(text),
@@ -170,6 +190,9 @@ export function parse(raw) {
     slot: parseSlot(when.text),
     pin,
     address: looksLikeAddress(text) ? addr : null,
+    addressChange: wantsAddressChange(text),
+    asking: asksAboutOrder(text),
+    later: wantsLater(when.text),
   };
 }
 

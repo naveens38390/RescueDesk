@@ -29,7 +29,7 @@ export async function step(conv, text, ctx) {
   const view = (day, slot) => ({ day, slot: slotName(lang, slot) });
 
   // 1. Safety first: abuse, then STOP, then promises.
-  if (p.abuse) {
+  if (p.abuse || (p.grumble && slots.grumbled)) {
     out.intent = 'abuse'; out.state = 'closed_abusive'; out.outcome = 'closed_abusive'; out.attention = true;
     say('abuse_close'); return out;
   }
@@ -38,8 +38,29 @@ export async function step(conv, text, ctx) {
     out.action = { type: 'opt_out', params: {}, success: [], nextState: 'opted_out' };
     say('optout_ok'); return out;
   }
+  // A first mild complaint with nothing else in it: apologise and carry on.
+  if (p.grumble) {
+    slots.grumbled = true;
+    if (p.day === null && !p.slot && !p.refusal && !p.addressChange && !p.later && !p.address) {
+      out.intent = 'complaint'; out.attention = true; say('sorry_continue'); return out;
+    }
+  }
   if (p.discount && !p.prepaid) {
     out.intent = 'ask_discount'; say('no_promise'); return out;
+  }
+
+  // A request to change the address, with no address in it yet. It replaces anything waiting for a yes or no.
+  if (p.addressChange && !p.address && !p.pin && p.day === null && !p.slot) {
+    if (blocked('address')) return notOffered();
+    out.intent = 'change_address'; delete slots.pending; slots.address = {}; out.state = 'collecting_address';
+    say('ask_address'); return out;
+  }
+
+  // "Another date?" or "not available right now": ask when, and drop anything waiting for a yes or no.
+  if (p.later && p.day === null && !p.slot && !p.address && !p.pin && !p.refusal && !p.prepaid && !p.offTopic) {
+    if (blocked('reattempt')) return notOffered();
+    out.intent = 'ask_later'; delete slots.pending; out.state = 'collecting_slot';
+    say('ask_slot'); return out;
   }
 
   // 2. A pending confirmation: new details beat yes/no, then yes/no.
@@ -74,6 +95,12 @@ export async function step(conv, text, ctx) {
   // The customer only told us what happened ("I was not home yesterday"): ask which day they want.
   if (p.pastOnly && !p.offTopic && !p.yes) {
     out.intent = 'past_statement'; out.state = 'collecting_slot'; say('ask_slot'); return out;
+  }
+
+  // Explain once without counting it against the customer; asking again falls through to the usual handling.
+  if (p.asking && !p.offTopic && !slots.explained) {
+    slots.explained = true; out.intent = 'ask_about';
+    say('explain', { brand: conv.brand, item: conv.item }); return out;
   }
 
   // 4. Bare yes with nothing pending: move the flow forward by reason.
