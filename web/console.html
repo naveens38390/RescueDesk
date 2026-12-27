@@ -6,9 +6,10 @@ button,a.btn{cursor:pointer;border:1px solid #12372a;background:#fff;color:#1237
 :focus-visible{outline:3px solid #f5a623;outline-offset:1px}
 #tiles{display:flex;gap:8px;padding:8px 16px;flex-wrap:wrap}.tile{background:#fff;border:1px solid #dde5e0;border-radius:8px;padding:6px 12px;min-width:104px}.tile b{display:block;font-size:20px}.tile span{font-size:11px;color:#4b5b53}.tile.bad b{color:#b00020}
 details{padding:0 16px 6px;font-size:13px}
-main{flex:1;display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr) minmax(220px,300px);gap:8px;padding:0 16px 16px;min-height:0;min-width:0}
+main{flex:1 0 560px;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(240px,320px) minmax(0,1fr) minmax(220px,300px);gap:8px;padding:0 16px 16px;min-height:0;min-width:0}
 section{background:#fff;border:1px solid #dde5e0;border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0}
-@media (max-width:1000px){body{height:auto;min-height:100vh}main{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(320px,auto)}#list{max-height:340px}#log{min-height:260px}}
+.filters,#compose,#head,#side>*{flex-shrink:0}
+@media (max-width:1000px){body{height:auto;min-height:100vh}main{flex:none;grid-template-rows:none;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(320px,auto)}#list{max-height:340px}#log{min-height:260px}}
 .filters{padding:8px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #eee;font-size:12px}select,input[type=date]{padding:4px;font-size:12px}
 #list{overflow:auto;flex:1}.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eee;border-radius:0;padding:8px 10px;color:inherit}.row:hover,.row.sel{background:#eaf5ef}
 .row b{font-size:13px}.row small{display:block;color:#4b5b63;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -89,7 +90,7 @@ async function refresh(){if(!me)return;tiles().catch(()=>{});
  if(!rows.length)L.append(el('p','row',$('#fa').checked?'No conversations need attention.':'No conversations match.'));
  rows.forEach(r=>{const d=el('button','row'+(r.id===sel?' sel':''));d.type='button';d.dataset.id=r.id;d.setAttribute('aria-current',r.id===sel);
   const b=el('b','',`${r.customer_name??'(removed)'} · ${r.brand}`);
-  b.append(el('span','chip',r.state));if(r.owner==='human')b.append(el('span','chip human','human'));if(r.needs_attention)b.append(el('span','chip warn','attention'));if(r.sla_breached)b.append(el('span','chip warn','SLA missed'));
+  b.append(el('span','chip',r.state));if(r.last_customer_at)b.append(el('span','chip ok','replied'));if(r.owner==='human')b.append(el('span','chip human','human'));if(r.needs_attention)b.append(el('span','chip warn','attention'));if(r.sla_breached)b.append(el('span','chip warn','SLA missed'));
   d.append(b,el('small','',`${r.reason_code} · ${r.language||'-'} · ${r.city??''} · ${age(r.age_min)} old`),el('small','',r.last_text||'(no message yet)'));d.onclick=()=>open(r.id);L.append(d);if(r.id===focused)d.focus()});
  L.scrollTop=top}
 async function open(id,quiet){sel=id;const seq=++openSeq;let c;try{c=await get('/console/conversations/'+id)}catch{return}

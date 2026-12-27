@@ -312,7 +312,7 @@ export function createServer(cfg, { db = openDb(cfg.dbPath), tms = new TmsClient
         n.brand, n.reason_code, n.customer_name, n.customer_phone, n.attempted_at, n.address_city city,
         (SELECT text FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1) last_text
         FROM conversations c JOIN ndr_events n USING(ndr_id) ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-        ORDER BY c.needs_attention DESC, COALESCE(c.last_customer_at, c.first_contact_at, n.attempted_at) DESC LIMIT 200`).all(...args);
+        ORDER BY c.needs_attention DESC, c.last_customer_at IS NOT NULL DESC, COALESCE(c.last_customer_at, c.first_contact_at, n.attempted_at) DESC LIMIT 200`).all(...args);
       const sla = cfg.firstContactSlaMin * 60000, t = clock().getTime();
       return json(res, 200, rows.map((r) => ({ ...r, customer_phone: maskPhone(r.customer_phone),
         age_min: Math.max(0, Math.round((t - Date.parse(r.attempted_at)) / 60000)),
