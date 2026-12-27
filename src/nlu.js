@@ -43,25 +43,34 @@ export const wantsDiscount = (raw) => has(norm(raw), ['discount', 'refund', 'cas
 export const isOffTopic = (raw) => has(norm(raw), ['cricket', 'match', 'score', 'weather', 'movie', 'joke', 'good phone', 'phone batao', 'phone recommend', 'recommend a',
   'मैच', 'क्रिकेट', 'फोन बताओ', 'अच्छा फोन', 'மேட்ச்', 'கிரிக்கெட்', 'போன் பரிந்துரை']);
 
-export const isRefusal = (raw) => has(norm(raw), ['never ordered', 'did not order', "didnt order", 'not ordered', 'cancel', "dont want", 'do not want', 'return it', 'send it back',
+export const isRefusal = (raw) => !keepsOrder(raw) && has(norm(raw), ['return karna', 'return kar', 'wapas karna', 'never ordered', 'did not order', "didnt order", 'not ordered', 'cancel', "dont want", 'do not want', 'return it', 'send it back',
   'order hi nahi', 'nahi chahiye', 'wapas le jao', 'wapas le jaiye', 'order nahi kiya', 'cancel karo',
   'ऑर्डर नहीं किया', 'आर्डर नहीं किया', 'नहीं चाहिए', 'रद्द', 'वापस ले जा', 'ऑर्डर नही', 'ஆர்டர் செய்யவில்லை', 'ரத்து', 'வேண்டாம்', 'திருப்பி அனுப்ப']);
 
-export const wantsPrepaid = (raw) => has(norm(raw), ['online', 'upi', 'prepaid', 'pay now', 'pay karta', 'pay kar', 'link bhej', 'payment link', 'card', 'google pay', 'gpay', 'phonepe', 'paytm', 'net banking', 'netbanking', 'pay with', 'ऑनलाइन', 'भुगतान', 'यूपीआई',
+export const wantsPrepaid = (raw) => !NEGATED_PREPAID.test(norm(raw)) && has(norm(raw), ['online', 'upi', 'prepaid', 'pay now', 'pay karta', 'pay kar', 'link bhej', 'payment link', 'card', 'google pay', 'gpay', 'phonepe', 'paytm', 'net banking', 'netbanking', 'pay with', 'ऑनलाइन', 'भुगतान', 'यूपीआई',
   'ஆன்லைன்', 'செலுத்த', 'யுபிஐ']);
 
-const YES = ['yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'correct', 'sure', 'right', 'confirm', 'confirmed', 'haan', 'han', 'haa', 'ji', 'sahi', 'bilkul',
+const YES = ['y', 'ha', 'hanji', 'haanji', 'thik', 'theek', 'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'correct', 'sure', 'right', 'confirm', 'confirmed', 'haan', 'han', 'haa', 'ji', 'sahi', 'bilkul',
   'हाँ', 'हां', 'हा', 'सही', 'ठीक', 'जी', 'ஆம்', 'சரி', 'ஆமாம்'];
 const NO = ['no', 'nope', 'nahi', 'nahin', 'wrong', 'galat', 'नहीं', 'नही', 'गलत', 'இல்லை', 'தவறு'];
 // "not right now" and "I am not sure that is right" must never confirm anything.
-export const isYes = (raw) => { const t = norm(raw).replace(/\bright (now|away)\b/g, ' '); return !/\b(not|dont|cant|cannot)\b/.test(t) && anyWord(t, YES); };
+export const isYes = (raw) => { const t = norm(raw).replace(/\bright (now|away)\b/g, ' '); return !/\b(not|dont|cant|cannot|mat)\b|मत |வேண்டாம்/u.test(t) && !keepsOrder(t) && (anyWord(t, YES) || t.includes('👍')); };
 
 // "another date?", "I am not available right now": wants delivery, at a time not yet said.
 const LATER = ['another date', 'another day', 'another time', 'different date', 'different day', 'different time', 'other date', 'other day', 'reschedule', 're-schedule',
   'not available', 'not at home', 'not right now', 'not now', 'deliver later', 'baad mein', 'baad me', 'kisi aur din', 'dusre din', 'doosre din', 'abhi nahi', 'ghar pe nahi hoon', 'ghar par nahi hoon',
   'बाद में', 'किसी और दिन', 'दूसरे दिन', 'अभी नहीं', 'घर पर नहीं हूँ', 'घर पर नहीं हूं', 'வேறு நாள்', 'பிறகு', 'இப்போது இல்லை', 'வீட்டில் இல்லை'];
 export const wantsLater = (raw) => has(norm(raw), LATER);
-export const isNo = (raw) => anyWord(norm(raw), NO);
+export const isNo = (raw) => { const t = norm(raw); return anyWord(t, NO) || keepsOrder(t) || /\b(not (correct|right|ok|okay)|(confirm|book) mat|(dont|do not) (confirm|book))\b/.test(t); };
+// "don't cancel", "cancel mat karo", "I want it": the opposite of a refusal.
+export function keepsOrder(raw) {
+  const t = norm(raw);
+  return /\b(dont|do not|no need to|not)( want to)? cancel|cancel (mat|nahi|nahin)\b|रद्द (मत|नहीं)|ரத்து (செய்ய )?வேண்டாம்|^(i want it|mujhe chahiye|chahiye mujhe)\W*$/u.test(t);
+}
+// "not tomorrow", "kal nahi": the day they do NOT want.
+const NOT_THAT_DAY = /\bnot (today|tomorrow)\b|\b(today|tomorrow) (is )?not( possible)?\b|\b(kal|aaj) (nahi|nahin|mat)\b|(कल|आज) (नहीं|मत)/giu;
+const NEGATED_PREPAID = /(online|upi|prepaid) (nahi|nahin|mat|not)\b|\b(no|not|dont|do not)( want)?( to)?( pay)? (online|upi|prepaid)\b|ऑनलाइन (नहीं|मत)/u;
+export const wantsHuman = (raw) => /\b(human|real person|agent|executive|customer care|call me|talk to (someone|a person)|baat karni|baat karao)\b|इंसान|बात करनी|என்னை அழை/u.test(norm(raw));
 
 // --- dates and slots -------------------------------------------------------
 export function parseDay(raw) {
@@ -156,6 +165,35 @@ const ASKING = ['what do you mean', 'what order', 'which order', 'what is this',
   'kaunsa order', 'kaun sa order', 'konsa order', 'kya order', 'aap kaun', 'kaun ho', 'kya matlab', 'कौन सा ऑर्डर', 'आप कौन', 'क्या मतलब', 'எந்த ஆர்டர்', 'நீங்கள் யார்'];
 export const asksAboutOrder = (raw) => has(norm(raw), ASKING);
 
+// "I already got the order": the courier record may be wrong, so a person has to check it.
+const HAVE_IT = ['already got', 'already received', 'already delivered', 'received the order', 'got the order', 'got my order', 'received my order', 'mil gaya', 'mil chuka', 'mil gya',
+  'मिल गया', 'मिल चुका', 'கிடைத்துவிட்டது', 'கிடைத்து விட்டது', 'பெற்றுவிட்டேன்'];
+export const saysReceived = (raw) => { const t = norm(raw); return has(t, HAVE_IT) && !/\b(never|not|didnt|havent|nahi|nahin)\b|नहीं|இல்லை/u.test(t); };
+
+// --- calendar dates, "weekend", "as soon as possible" ----------------------
+const MONTHS = [['january', 'jan', 'जनवरी', 'ஜனவரி'], ['february', 'feb', 'फरवरी', 'பிப்ரவரி'], ['march', 'मार्च', 'மார்ச்'], ['april', 'apr', 'अप्रैल', 'ஏப்ரல்'],
+  ['may', 'मई', 'மே'], ['june', 'jun', 'जून', 'ஜூன்'], ['july', 'jul', 'जुलाई', 'ஜூலை'], ['august', 'aug', 'अगस्त', 'ஆகஸ்ட்'], ['september', 'sept', 'sep', 'सितंबर', 'செப்டம்பர்'],
+  ['october', 'oct', 'अक्टूबर', 'அக்டோபர்'], ['november', 'nov', 'नवंबर', 'நவம்பர்'], ['december', 'dec', 'दिसंबर', 'டிசம்பர்']];
+const MONTH = MONTHS.flat().join('|');
+const monthNumber = (w) => MONTHS.findIndex((names) => names.includes(w)) + 1;
+/** { d, m } for "28 December", "Dec 28", "28/12", "28th" or "28 tarikh" (m null = this month or the next). */
+export function parseDate(raw) {
+  const t = norm(raw);
+  const make = (d, m) => (d >= 1 && d <= 31 && m !== 0 && (m === null || m <= 12) ? { d, m } : null);
+  let x = t.match(new RegExp(`(?<![\\d/])(\\d{1,2})(?:st|nd|rd|th)?\\s*(${MONTH})(?![a-z])`, 'u'));
+  if (x) return make(+x[1], monthNumber(x[2]));
+  x = t.match(new RegExp(`(?<![a-z])(${MONTH})\\s*(\\d{1,2})(?!\\d)`, 'u'));
+  if (x) return make(+x[2], monthNumber(x[1]));
+  if (ADDR_WORDS.test(t)) return null; // "12/3 MG Road" is a house number
+  x = t.match(/(?<![\d/-])(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?(?![\d/-])/);
+  if (x) return make(+x[1], +x[2]);
+  x = t.match(/(?<!\d)(\d{1,2})\s*(?:st|nd|rd|th|tarikh|tareekh|तारीख|தேதி)(?![a-z])/u);
+  return x ? make(+x[1], null) : null;
+}
+const SOONEST = /\b(asap|as soon as( possible)?|soonest|earliest|any ?time|any day|whenever|come now|right away|immediately|urgent|jaldi|jitna jaldi|kabhi bhi)\b|जल्दी|जल्द से जल्द|कभी भी|விரைவில்|சீக்கிரம்|எப்போது வேண்டுமானாலும்/u;
+export const wantsSoonest = (raw) => { const t = norm(raw); return t.split(/\s+/).length <= 8 && SOONEST.test(t) && !/jaldi (nahi|mat)|no (hurry|urgency)|not urgent|जल्दी नहीं/u.test(t); };
+export const wantsWeekend = (raw) => /\bweek ?end\b|वीकेंड|வார இறுதி/u.test(norm(raw));
+
 // --- aggregate -------------------------------------------------------------
 // "kal shaam ghar pe nahi tha" = "I was not home YESTERDAY evening": a clause about the past must not
 // be read as the day or time the customer wants. A clause counts as past only if it has a past-tense
@@ -172,7 +210,9 @@ export function parse(raw) {
   const text = String(raw || '');
   const pin = parsePincode(text);
   const addr = parseAddress(text);
-  const when = stripPast(text); // day and time are read only from what is not about the past
+  const past = stripPast(text); // day and time are read only from what is not about the past
+  const when = { stripped: past.stripped, text: past.text.replace(NOT_THAT_DAY, ' ') };
+  const ruledOut = when.text !== past.text;
   return {
     lang: detectLanguage(text),
     abuse: isAbuse(text),
@@ -180,19 +220,24 @@ export function parse(raw) {
     stop: isStop(text),
     discount: wantsDiscount(text),
     offTopic: isOffTopic(text),
-    refusal: isRefusal(text),
+    // "cancel today, come tomorrow" moves the delivery; it does not cancel the order
+    refusal: isRefusal(text) && !(parseDay(when.text) !== null && /\b(come|deliver|send|bhejo|aana)\b/i.test(text)),
     prepaid: wantsPrepaid(text),
     yes: isYes(text),
     no: isNo(text),
     day: parseDay(when.text),
     pastOnly: when.stripped && parseDay(when.text) === null && !parseSlot(when.text) && parseWeekday(when.text) === null,
-    weekday: parseWeekday(when.text),
+    weekday: parseWeekday(when.text) ?? (wantsWeekend(when.text) ? 6 : null),
+    date: parseDate(when.text),
+    soonest: wantsSoonest(when.text),
     slot: parseSlot(when.text),
     pin,
     address: looksLikeAddress(text) ? addr : null,
     addressChange: wantsAddressChange(text),
     asking: asksAboutOrder(text),
-    later: wantsLater(when.text),
+    received: saysReceived(text),
+    later: wantsLater(when.text) || ruledOut || keepsOrder(text),
+    human: wantsHuman(text),
   };
 }
 

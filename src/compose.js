@@ -238,6 +238,12 @@ const T = {
     hi: (v) => `यह Dellivery है, डिलीवरी पार्टनर। "${v.brand}" दुकान से आपका ${v.item} अभी डिलीवर नहीं हुआ है। मैं नया दिन और समय बुक कर सकता हूँ, पता बदल सकता हूँ, या ऑर्डर रद्द कर सकता हूँ। आप क्या चाहते हैं?`,
     ta: (v) => `இது Dellivery, டெலிவரி பார்ட்னர். "${v.brand}" கடையிலிருந்து உங்கள் ${v.item} இன்னும் டெலிவரி ஆகவில்லை. புதிய நாள், நேரம் பதிவு செய்யலாம், முகவரி மாற்றலாம், அல்லது ரத்து செய்யலாம். என்ன செய்ய வேண்டும்?`,
   },
+  check_received: {
+    en: (v) => `Thank you for telling us. I have not changed anything, and our team will check the delivery record. You can also reach ${v.ops}.`,
+    hinglish: (v) => `Batane ke liye shukriya. Maine kuch nahi badla hai, hamari team delivery record check karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,
+    hi: (v) => `बताने के लिए धन्यवाद। मैंने कुछ नहीं बदला है, हमारी टीम डिलीवरी रिकॉर्ड जाँचेगी। आप ${v.ops} से भी बात कर सकते हैं।`,
+    ta: (v) => `தெரிவித்ததற்கு நன்றி. நான் எதையும் மாற்றவில்லை, எங்கள் குழு டெலிவரி பதிவைச் சரிபார்க்கும். நீங்கள் ${v.ops} ஐயும் தொடர்பு கொள்ளலாம்.`,
+  },
   too_late: {
     en: (v) => `Sorry, this shipment can no longer be changed here. Our team will check and contact you. You can also reach ${v.ops}.`,
     hinglish: (v) => `Maaf kijiye, is shipment mein ab yahan badlav nahi ho sakta. Hamari team check karke sampark karegi. Aap ${v.ops} se bhi baat kar sakte hain.`,

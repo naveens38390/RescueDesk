@@ -2,7 +2,7 @@
 // It never touches the network or DB: the pincode check is injected via ctx.checkPincode.
 import { parse } from './nlu.js';
 import { validate } from './llm.js';
-import { allowedDates, checkSlot, istWeekday } from './ist.js';
+import { allowedDates, checkSlot, istWeekday, istDateStr } from './ist.js';
 import { dayLabel, optionsText, slotName } from './compose.js';
 
 const R = (key, vars = {}) => ({ key, vars });
@@ -15,6 +15,8 @@ const R = (key, vars = {}) => ({ key, vars });
 export async function step(conv, text, ctx) {
   const p = parse(text);
   if (p.day === null && p.weekday !== null) p.day = (p.weekday - istWeekday(ctx.now) + 7) % 7; // "Thursday" -> offset from today
+  if (p.day === null && p.date && !p.address && !p.pin) p.day = daysUntil(p.date, ctx.now);
+  if (p.day === null && p.soonest && !p.refusal && !p.address) Object.assign(p, soonest(ctx.now, p.slot)); // still needs a yes
   const rawLang = conv.lang_locked ? conv.language : p.lang || conv.language || 'en';
   const lang = ctx.clampLang ? ctx.clampLang(rawLang) : rawLang; // brand may restrict languages (G2)
   const slots = structuredClone(conv.slots || {});
@@ -49,6 +51,16 @@ export async function step(conv, text, ctx) {
     out.intent = 'ask_discount'; say('no_promise'); return out;
   }
 
+  if (p.human && p.day === null && !p.slot) {
+    out.intent = 'ask_human'; delete slots.pending; out.state = 'handed_to_ops'; out.outcome = 'handed_to_ops'; out.attention = true;
+    say('handoff'); return out;
+  }
+
+  if (p.received) {
+    out.intent = 'already_received'; delete slots.pending; out.state = 'handed_to_ops'; out.outcome = 'handed_to_ops'; out.attention = true;
+    say('check_received'); return out;
+  }
+
   // A request to change the address, with no address in it yet. It replaces anything waiting for a yes or no.
   if (p.addressChange && !p.address && !p.pin && p.day === null && !p.slot) {
     if (blocked('address')) return notOffered();
@@ -68,8 +80,8 @@ export async function step(conv, text, ctx) {
   if (pending) {
     if (pending === 'reattempt' && (p.day !== null || p.slot)) return handleSlot(p, out, slots, ctx, lang, say, view);
     if (pending === 'address' && (p.pin || p.address)) return handleAddress(p, out, slots, conv, ctx, lang, say);
-    if (p.yes && !p.no) return confirm(out, slots, conv, ctx, lang, say, view);
-    if (p.no) {
+    if (p.yes && !p.no && !(p.refusal && pending !== 'rto')) return confirm(out, slots, conv, ctx, lang, say, view);
+    if (p.no && !(p.refusal && pending !== 'rto')) {
       out.intent = 'deny'; delete slots.pending; out.state = 'collecting';
       if (pending === 'address') { slots.address = {}; say('ask_address'); } else say('declined');
       return out;
@@ -134,11 +146,31 @@ export async function step(conv, text, ctx) {
   return out;
 }
 
+/** Days from today (IST) to the next such date. A far-off result is refused by the booking window. */
+function daysUntil({ d, m }, now) {
+  const [y, month, day] = istDateStr(now).split('-').map(Number);
+  const today = Date.UTC(y, month - 1, day);
+  let target = m === null ? Date.UTC(y, month - 1, d) : Date.UTC(y, m - 1, d);
+  if (target < today) target = m === null ? Date.UTC(y, month, d) : Date.UTC(y + 1, m - 1, d);
+  return Math.round((target - today) / 86400000);
+}
+/** The first day and time that can still be booked. */
+function soonest(now, wanted) {
+  for (let day = 0; day <= 3; day++) for (const slot of wanted ? [wanted] : ['morning', 'afternoon', 'evening']) if (checkSlot(now, day, slot).ok) return { day, slot };
+  return {};
+}
+
 function handleSlot(p, out, slots, ctx, lang, say, view) {
   out.intent = 'provide_slot';
+  delete slots.pending; // a new day or time replaces whatever was waiting, above all a cancel
   const day = p.day !== null ? p.day : slots.day;
   const slot = p.slot || slots.slot;
   if (day === null || day === undefined) { slots.slot = slot; out.state = 'collecting_slot'; say('ask_day', { slot: slotName(lang, slot) }); return out; }
+  const early = slot ? null : checkSlot(ctx.now, day, 'evening');
+  if (early && !early.ok && early.reason !== 'slot_passed') {
+    delete slots.day; delete slots.slot; out.state = 'collecting_slot';
+    say('bad_date', { why: early.reason === 'sunday' ? 'sunday' : 'window', options: optionsText(allowed(ctx.now)) }); return out;
+  }
   if (!slot) { slots.day = day; out.state = 'collecting_slot'; const d = checkSlot(ctx.now, day, 'evening'); say('ask_slot_for_day', { day: d.date ? dayLabel(d.date, d.weekday) : String(day) }); return out; }
   const chk = checkSlot(ctx.now, day, slot);
   if (!chk.ok) {
